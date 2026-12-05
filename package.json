@@ -14,29 +14,29 @@
     "types:gen": "supabase gen types typescript --local > src/lib/database.types.ts"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.0",
+    "@supabase/supabase-js": "^2.120.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "~7.18.5",
+    "react-router-dom": "~7.18.7",
     "workers-og": "^0.0.27"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@cloudflare/workers-types": "^5.20261118.1",
-    "@playwright/test": "^1.65.1",
+    "@axe-core/playwright": "^4.14.1",
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/container-queries": "^0.1.1",
     "@tailwindcss/forms": "^0.5.9",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "autoprefixer": "^10.6.2",
+    "autoprefixer": "^10.7.1",
     "jsdom": "^31.0.1",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
     "vite": "^6.4.6",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
