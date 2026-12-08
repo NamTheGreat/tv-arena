@@ -5,7 +5,9 @@ import { calculateEventX, sampleDailyValues, buildMobileChartGeometry } from '..
 import { sampleDailyRanks, buildMobileRankChartGeometry } from '../lib/historicalRank';
 import { findSimilarShows } from '../lib/showDetail';
 import { getSignalFreshness, SignalStatus } from '../lib/signalFreshness';
+import { SecondarySignals } from './SecondarySignals';
 import { ShowComments } from './ShowComments';
+import { PremiereImpactCard } from './PremiereImpactCard';
 
 interface ShowDetailViewProps {
   seriesList: SeriesItem[];
@@ -258,6 +260,8 @@ export function ShowDetailView({
         )}
       </div>
 
+      <SecondarySignals seriesId={show.id} />
+
       {show.is_breakout && <p className="mb-6 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-900">Breakout detected: {show.breakout_reason || 'This show is gaining engagement.'}</p>}
 
       <section className="mb-6" aria-label="Similar shows">
@@ -268,6 +272,8 @@ export function ShowDetailView({
           </ul>
         ) : <p className="text-xs text-stone-500">No shows share this platform or genre yet.</p>}
       </section>
+
+      <PremiereImpactCard seriesId={show.id} />
 
       <ShowComments seriesId={show.id} onOpenAuth={onOpenAuth} />
 
