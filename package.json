@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@cloudflare/workers-types": "^5.20261201.1",
+    "@cloudflare/workers-types": "^5.20261207.1",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/container-queries": "^0.1.1",
     "@tailwindcss/forms": "^0.5.9",
