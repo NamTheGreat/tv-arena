@@ -1,18 +1,15 @@
-interface Env {
-  SUPABASE_URL?: string;
-  VITE_SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  VITE_SUPABASE_ANON_KEY?: string;
+import {
+  escapeHtml,
+  formatFallbackTitle,
+  isValidSlug,
+  type ArenaSeriesRecord,
+  type ArenaShareEnv,
+} from '../../_shared/arenaShare';
+
+interface Env extends ArenaShareEnv {
   ASSETS: {
     fetch: (request: Request | string) => Promise<Response>;
   };
-}
-
-interface SeriesRecord {
-  slug: string;
-  title: string;
-  current_7d_score?: number;
-  delta_pct?: number;
 }
 
 export const onRequest: PagesFunction<Env> = async (context) => {
@@ -24,17 +21,18 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
   // Fetch the SPA index.html from static assets
   const assetResponse = await env.ASSETS.fetch(new Request(new URL('/index.html', request.url)));
+  if (!assetResponse.ok) return assetResponse;
   let html = await assetResponse.text();
 
   const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
   const supabaseKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '';
 
-  let titleA = a.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  let titleB = b.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  let titleA = formatFallbackTitle(a);
+  let titleB = formatFallbackTitle(b);
   let scoreA = 0;
   let scoreB = 0;
 
-  if (supabaseUrl && supabaseKey && a && b) {
+  if (supabaseUrl && supabaseKey && isValidSlug(a) && isValidSlug(b)) {
     try {
       const apiUrl = `${supabaseUrl}/rest/v1/series_leaderboard?slug=in.("${encodeURIComponent(a)}","${encodeURIComponent(b)}")&select=slug,title,current_7d_score,delta_pct`;
       const res = await fetch(apiUrl, {
@@ -46,7 +44,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       });
 
       if (res.ok) {
-        const rows = (await res.json()) as SeriesRecord[];
+        const rows = (await res.json()) as ArenaSeriesRecord[];
         const showA = rows.find((r) => r.slug === a);
         const showB = rows.find((r) => r.slug === b);
         if (showA) {
@@ -96,6 +94,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
   const headers = new Headers(assetResponse.headers);
   headers.set('content-type', 'text/html;charset=UTF-8');
+  headers.delete('content-length');
   headers.set('cache-control', 'public, max-age=60, s-maxage=300');
 
   return new Response(html, {
@@ -103,12 +102,3 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     headers,
   });
 };
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}

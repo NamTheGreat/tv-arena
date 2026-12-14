@@ -525,5 +525,27 @@ describe('Core components headless tests', () => {
       expect(screen.getByText(/Season premiere/)).toBeInTheDocument();
       expect(screen.getByText(/Breakout detected: Growth exceeded the expected range/)).toBeInTheDocument();
     });
+
+    it('navigates cleanly from an unknown show slug to a valid show without hook order errors', () => {
+      const { rerender } = render(
+        <MemoryRouter initialEntries={['/show/severance']}>
+          <Routes>
+            <Route path="/show/:slug" element={<ShowDetailView seriesList={[]} />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText('Show Not Found')).toBeInTheDocument();
+
+      rerender(
+        <MemoryRouter initialEntries={['/show/severance']}>
+          <Routes>
+            <Route path="/show/:slug" element={<ShowDetailView seriesList={mockShows} />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(screen.getByRole('heading', { name: 'Severance' })).toBeInTheDocument();
+    });
   });
 });

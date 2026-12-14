@@ -166,7 +166,10 @@ export function DatabaseStatusCard({ type, errorMessage, viewWarning, onClose }:
       )}
 
       {/* OPERATIONAL HEALTH CARD */}
-      <main className="w-full max-w-xl bg-white border border-[#E9E1D3] rounded-[28px] p-6 sm:p-8 shadow-soft-card flex flex-col text-left mb-6 relative">
+      {(() => {
+        const CardTag = onClose ? 'div' : 'main';
+        return (
+      <CardTag className="w-full max-w-xl bg-white border border-[#E9E1D3] rounded-[28px] p-6 sm:p-8 shadow-soft-card flex flex-col text-left mb-6 relative">
         {onClose && (
           <button
             type="button"
@@ -271,11 +274,13 @@ export function DatabaseStatusCard({ type, errorMessage, viewWarning, onClose }:
           <span>Target database: Supabase PostgreSQL</span>
           <span>Pipeline: tv-arena-pipeline (Rust)</span>
         </div>
-      </main>
+      </CardTag>
+        );
+      })()}
 
       {/* SETUP GUIDE IF DATABASE EMPTY OR UNCONFIGURED */}
       {type === 'unconfigured' && (
-        <main className="w-full max-w-2xl bg-[#FCFAF6] border border-[#E9E1D3] rounded-[28px] p-6 sm:p-10 shadow-soft-card flex flex-col items-center text-center">
+        <section className="w-full max-w-2xl bg-[#FCFAF6] border border-[#E9E1D3] rounded-[28px] p-6 sm:p-10 shadow-soft-card flex flex-col items-center text-center">
           <div className="w-12 h-12 rounded-full bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 text-xl font-semibold mb-4">
             ⚡
           </div>
@@ -315,11 +320,11 @@ export function DatabaseStatusCard({ type, errorMessage, viewWarning, onClose }:
 VITE_SUPABASE_ANON_KEY=your-anon-key`}
             </pre>
           </div>
-        </main>
+        </section>
       )}
 
       {type === 'empty' && (
-        <main className="w-full max-w-md bg-[#FCFAF6] border border-[#E9E1D3] rounded-[28px] p-8 shadow-soft-card text-center">
+        <section className="w-full max-w-md bg-[#FCFAF6] border border-[#E9E1D3] rounded-[28px] p-8 shadow-soft-card text-center">
           <span className="text-xs uppercase tracking-wider font-semibold text-stone-500 bg-stone-100 px-3 py-1 rounded-full">
             0 Series Found
           </span>
@@ -327,7 +332,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key`}
           <p className="text-xs text-stone-500 leading-relaxed">
             Execute <code className="font-semibold">supabase/schema.sql</code> or run the Rust ingestion pipeline (<code className="font-semibold">cargo run -- seed</code> or <code className="font-semibold">cargo run -- sync</code>) to populate show data.
           </p>
-        </main>
+        </section>
       )}
     </div>
   );

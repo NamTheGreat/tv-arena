@@ -23,6 +23,7 @@ interface Props {
 }
 
 export function TrajectoryChartLegend({ selectedSlugs, activeShows, isolatedSlug, hoveredSlug, setHoveredSlug, toggleIsolate, removeShow, pickerRef, pickerOpen, setPickerOpen, pickerQuery, setPickerQuery, pickerNetwork, setPickerNetwork, pickerUnplottedCount, filteredPickerShows, addShow }: Props) {
+  const [popoverAlign, setPopoverAlign] = React.useState<'left' | 'right'>('left');
   return (
     <>
       {/* Legend Row: Removable Chips + Add Show Button */}
@@ -90,6 +91,11 @@ export function TrajectoryChartLegend({ selectedSlugs, activeShows, isolatedSlug
             <button
               type="button"
               onClick={() => {
+                if (!pickerOpen && pickerRef.current) {
+                  const rect = pickerRef.current.getBoundingClientRect();
+                  const panelWidth = window.innerWidth >= 640 ? 384 : 320;
+                  setPopoverAlign(rect.left + panelWidth > window.innerWidth - 16 && rect.right - panelWidth >= 16 ? 'right' : 'left');
+                }
                 setPickerOpen((prev) => !prev);
                 setPickerQuery('');
               }}
@@ -104,7 +110,7 @@ export function TrajectoryChartLegend({ selectedSlugs, activeShows, isolatedSlug
 
             {/* Compare Search Dropdown */}
             {pickerOpen && (
-              <div className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-nav border border-[#ECE5DC] p-3 z-40 text-xs">
+              <div className={`absolute ${popoverAlign === 'right' ? 'right-0' : 'left-0'} mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-nav border border-[#ECE5DC] p-3 z-40 text-xs`}>
                 {/* Search Bar */}
                 <div className="flex items-center gap-2 pb-2 mb-2 border-b border-stone-100">
                   <span className="text-stone-600">🔍</span>

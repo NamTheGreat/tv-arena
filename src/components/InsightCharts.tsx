@@ -91,6 +91,25 @@ export function ScatterChart({ title, xLabel, yLabel, points, regression, logSca
   const px = (v: number) => PAD.left + ((v - xMin) / (xMax - xMin || 1)) * (W - PAD.left - PAD.right);
   const py = (v: number) => PAD.top + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - PAD.top - PAD.bottom);
   const fmt = (v: number) => (logScale ? `e^${Math.round(v * 10) / 10}` : Math.round(v).toLocaleString());
+  const clippedLine = (() => {
+    if (!regression) return null;
+    const { slope, intercept } = regression;
+    if (Math.abs(slope) < 1e-12) {
+      if (intercept < yMin || intercept > yMax) return null;
+      return { x1: xMin, y1: intercept, x2: xMax, y2: intercept };
+    }
+    const yBound1 = (yMin - intercept) / slope;
+    const yBound2 = (yMax - intercept) / slope;
+    const clipX1 = Math.max(xMin, Math.min(yBound1, yBound2));
+    const clipX2 = Math.min(xMax, Math.max(yBound1, yBound2));
+    if (clipX1 > clipX2) return null;
+    return {
+      x1: clipX1,
+      y1: Math.min(yMax, Math.max(yMin, slope * clipX1 + intercept)),
+      x2: clipX2,
+      y2: Math.min(yMax, Math.max(yMin, slope * clipX2 + intercept)),
+    };
+  })();
 
   return (
     <figure className="w-full">
@@ -104,11 +123,11 @@ export function ScatterChart({ title, xLabel, yLabel, points, regression, logSca
         {points.map((p, i) => (
           <circle key={i} cx={px(p.x)} cy={py(p.y)} r={3.5} fill="#C66A3D" fillOpacity={0.55} stroke="#C66A3D"><title>{p.title}</title></circle>
         ))}
-        {regression && (
+        {clippedLine && (
           <line
             data-testid="trendline"
-            x1={px(xMin)} y1={py(regression.slope * xMin + regression.intercept)}
-            x2={px(xMax)} y2={py(regression.slope * xMax + regression.intercept)}
+            x1={px(clippedLine.x1)} y1={py(clippedLine.y1)}
+            x2={px(clippedLine.x2)} y2={py(clippedLine.y2)}
             stroke="#2F2A26" strokeWidth={2} strokeDasharray="6 4"
           />
         )}

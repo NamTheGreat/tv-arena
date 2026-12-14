@@ -30,6 +30,7 @@ type DeckFilter = 'all' | 'streaming' | 'classics' | 'scifi';
 
 interface TriviaGameProps {
   seriesList: SeriesItem[];
+  initialMode?: GameMode;
   onViewLeaderboard?: () => void;
   onOpenAuth?: () => void;
   onOpenLearnToPlay?: () => void;
@@ -37,12 +38,13 @@ interface TriviaGameProps {
 
 export function TriviaGame({
   seriesList,
+  initialMode = 'endless',
   onViewLeaderboard,
   onOpenAuth,
   onOpenLearnToPlay,
 }: TriviaGameProps) {
   const { user, loading: authLoading } = useAuth();
-  const [gameMode, setGameMode] = useState<GameMode>('endless');
+  const [gameMode, setGameMode] = useState<GameMode>(initialMode);
   const [deckFilter, setDeckFilter] = useState<DeckFilter>('all');
   const [dailySubView, setDailySubView] = useState<'play' | 'leaderboard'>('play');
   const [leaderboardTab, setLeaderboardTab] = useState<'daily' | 'streak'>('daily');
@@ -109,7 +111,14 @@ export function TriviaGame({
     }
   };
 
-  const startDailyGame = () => {
+  const dailyCheckInFlightRef = useRef(false);
+  const hasInitializedInitialDailyRef = useRef(false);
+  const prevInitialModeRef = useRef<GameMode>(initialMode);
+  const activateDailyMode = (forceSwitch: boolean) => {
+    if (!forceSwitch && gameMode === 'daily') {
+      setDailySubView('play');
+      return;
+    }
     clearGameTimers();
     setIsFinishing(false);
     const currentDate = getTodayDateString();
@@ -119,10 +128,14 @@ export function TriviaGame({
       setDailyResult(null);
     }
     setDailyStartBlocked(false);
-    if (!user && !authLoading) {
+    if (!user && !authLoading && !dailyCheckInFlightRef.current) {
+      dailyCheckInFlightRef.current = true;
       const storedResult = readStoredDailyResult(currentDate);
       if (storedResult) {
         setDailyResult(storedResult);
+        dailyCheckInFlightRef.current = false;
+        setDailySubView('play');
+        dispatchGame({ type: 'initialize-daily' });
         setGameMode('daily');
         return;
       }
@@ -133,6 +146,9 @@ export function TriviaGame({
           | null;
         if (active?.owner !== tabIdRef.current && (active?.expiresAt || 0) > Date.now()) {
           setDailyStartBlocked(true);
+          dailyCheckInFlightRef.current = false;
+          setDailySubView('play');
+          dispatchGame({ type: 'initialize-daily' });
           setGameMode('daily');
           return;
         }
@@ -147,9 +163,14 @@ export function TriviaGame({
       } catch {
         // Completion is still persisted after play, even if active-tab locking is unavailable.
       }
+      dailyCheckInFlightRef.current = false;
     }
+    setDailySubView('play');
+    dispatchGame({ type: 'initialize-daily' });
     setGameMode('daily');
   };
+
+  const startDailyGame = () => activateDailyMode(false);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -303,6 +324,38 @@ export function TriviaGame({
     dailyRound, dailyScore, knownIdx, challengerIdx, endlessBag, streak, recordedFinalStreak,
     bestStreak, revealed, lastGuessCorrect, guessHistory, userAnswers, isSliding, isGameOverModalOpen,
   } = game;
+
+  const switchToEndless = () => {
+    clearGameTimers();
+    releaseDailyTabLock();
+    dailyRunDateRef.current = null;
+    setTodayStr(getTodayDateString());
+    if (endlessDeck.length >= 2) {
+      const bag = shuffledIndexes(endlessDeck.length);
+      dispatchGame({ type: 'initialize-endless', knownIdx: bag[0], challengerIdx: bag[1], endlessBag: bag.slice(2) });
+    }
+    setGameMode('endless');
+  };
+
+  useEffect(() => {
+    if (hasInitializedInitialDailyRef.current || authLoading) return;
+    hasInitializedInitialDailyRef.current = true;
+    if (initialMode === 'daily' && gameMode === 'daily') {
+      activateDailyMode(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading]);
+
+  useEffect(() => {
+    if (prevInitialModeRef.current === initialMode) return;
+    prevInitialModeRef.current = initialMode;
+    if (initialMode === 'daily') {
+      activateDailyMode(true);
+    } else {
+      switchToEndless();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMode]);
 
   // Initialize or reset indices when deck changes
   useEffect(() => {
@@ -540,13 +593,7 @@ export function TriviaGame({
         <div className="inline-flex items-center bg-stone-100 p-1 rounded-full text-xs font-semibold">
           <button
             type="button"
-            onClick={() => {
-              clearGameTimers();
-              releaseDailyTabLock();
-              dailyRunDateRef.current = null;
-              setTodayStr(getTodayDateString());
-              setGameMode('endless');
-            }}
+            onClick={switchToEndless}
             className={`px-3.5 py-1 rounded-full transition-colors cursor-pointer ${
               gameMode === 'endless'
                 ? 'bg-white text-arena-charcoal shadow-sm'
@@ -776,12 +823,7 @@ export function TriviaGame({
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => {
-                clearGameTimers();
-                dailyRunDateRef.current = null;
-                setTodayStr(getTodayDateString());
-                setGameMode('endless');
-              }}
+              onClick={switchToEndless}
               className="px-5 py-2.5 rounded-full bg-arena-terracotta hover:bg-arena-terracottaHover text-white text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer"
             >
               Play Endless Streak

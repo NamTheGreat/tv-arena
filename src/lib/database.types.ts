@@ -20,6 +20,7 @@ export type Database = {
           genre_group: string
           release_years: string
           chart_color: string | null
+          imdb_id?: string | null
           wiki_slug: string
           reddit_query: string
           buzz_score: number
@@ -36,6 +37,7 @@ export type Database = {
           genre_group?: string
           release_years?: string
           chart_color?: string | null
+          imdb_id?: string | null
           wiki_slug: string
           reddit_query: string
           buzz_score?: number
@@ -52,6 +54,7 @@ export type Database = {
           genre_group?: string
           release_years?: string
           chart_color?: string | null
+          imdb_id?: string | null
           wiki_slug?: string
           reddit_query?: string
           buzz_score?: number

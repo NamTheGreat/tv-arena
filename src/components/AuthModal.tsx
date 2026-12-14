@@ -1,6 +1,7 @@
 // ponytail: native HTML form and Supabase auth; no UI component dependency
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../lib/auth';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export type AuthModalMode = 'signin' | 'signup' | 'reset' | 'update-password';
 
@@ -214,6 +215,8 @@ export function AuthModal({ isOpen, onClose, initialMode = 'signin' }: AuthModal
     setCaptchaToken(token);
     if (token) setCaptchaWidgetError(false);
   }, []);
+
+  useEscapeKey(isOpen, () => onClose('dismiss'));
 
   if (!isOpen) return null;
 

@@ -76,21 +76,28 @@ export function LeaderboardTable({
             aria-label="Search shows"
             className="bg-white text-[#786E63] px-3 py-1 sm:py-1.5 rounded-full border border-[#E9E2D5] outline-none focus:border-brand-terracotta"
           />
-          <select
-            value={sortBy}
-            onChange={(event) => onSortChange(event.target.value as 'score' | 'growth' | 'new')}
-            aria-label="Sort leaderboard"
-            className="bg-white text-[#786E63] px-3 py-1 sm:py-1.5 rounded-full border border-[#E9E2D5] outline-none focus:border-brand-terracotta"
-          >
-            <option value="score">Sort: Score</option>
-            <option value="growth">Sort: Growth</option>
-            <option value="new">Sort: New shows</option>
-          </select>
+          <div className="relative">
+            <select
+              value={sortBy}
+              onChange={(event) => onSortChange(event.target.value as 'score' | 'growth' | 'new')}
+              aria-label="Sort leaderboard"
+              className="appearance-none bg-none bg-white hover:bg-stone-50 text-[#786E63] pl-3 pr-7 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta"
+            >
+              <option value="score">Sort: Score</option>
+              <option value="growth">Sort: Growth</option>
+              <option value="new">Sort: New shows</option>
+            </select>
+            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-[#786E63]">
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </div>
+          </div>
           <div className="relative">
             <select
               value={platformFilter}
               onChange={(e) => setPlatformFilter(e.target.value)}
-              className="appearance-none bg-white hover:bg-stone-50 text-[#786E63] pl-3 pr-7 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta"
+              className="appearance-none bg-none bg-white hover:bg-stone-50 text-[#786E63] pl-3 pr-7 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta"
               aria-label="Filter by Platform"
             >
               {availablePlatforms.map((p) => (
@@ -110,7 +117,7 @@ export function LeaderboardTable({
             <select
               value={genreFilter}
               onChange={(e) => setGenreFilter(e.target.value)}
-              className="appearance-none bg-white hover:bg-stone-50 text-[#786E63] pl-3 pr-7 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta"
+              className="appearance-none bg-none bg-white hover:bg-stone-50 text-[#786E63] pl-3 pr-7 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta"
               aria-label="Filter by Genre"
             >
               {availableGenres.map((g) => (
