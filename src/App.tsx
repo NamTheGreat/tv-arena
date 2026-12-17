@@ -18,22 +18,16 @@ import { UserProfileDropdown } from './components/UserProfileDropdown';
 import { leaderboardScore } from './lib/derivedScore';
 import { isEmbedPath } from './lib/embed';
 import { orderTelemetryPages, readLeaderboardQuery } from './lib/leaderboard';
-import type { AuthModalMode } from './components/AuthModal';
 import { fetchArenaSnapshot } from './lib/snapshot';
 import { deriveHistoricalRanks } from './lib/historicalRank';
 import { useWatchlist } from './lib/useWatchlist';
 import { useOnlineStatus } from './lib/useOnlineStatus';
 import { OfflineBanner } from './components/OfflineBanner';
-
-const AuthModal = React.lazy(() =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
-);
-const MethodologyModal = React.lazy(() =>
-  import('./components/MethodologyModal').then((m) => ({ default: m.MethodologyModal }))
-);
-const LearnToPlayModal = React.lazy(() =>
-  import('./components/LearnToPlayModal').then((m) => ({ default: m.LearnToPlayModal }))
-);
+import { AuthModal, type AuthModalMode } from './components/AuthModal';
+import { MethodologyModal } from './components/MethodologyModal';
+import { LearnToPlayModal } from './components/LearnToPlayModal';
+import { NotFoundView } from './components/NotFoundView';
+import { useEscapeKey } from './lib/useEscapeKey';
 
 // Route components code-split with React.lazy
 const LeaderboardTable = React.lazy(() =>
@@ -53,9 +47,6 @@ const ShowDetailView = React.lazy(() =>
 );
 const EmbedLeaderboard = React.lazy(() =>
   import('./components/EmbedLeaderboard').then((m) => ({ default: m.EmbedLeaderboard }))
-);
-const NotFoundView = React.lazy(() =>
-  import('./components/NotFoundView').then((m) => ({ default: m.NotFoundView }))
 );
 const MoversView = React.lazy(() =>
   import('./components/MoversView').then((m) => ({ default: m.MoversView }))
@@ -342,10 +333,12 @@ function ChartsRouteWrapper({ seriesList }: { seriesList: SeriesItem[] }) {
 function GuessRouteWrapper({
   seriesList,
   isDaily = false,
+  onOpenAuth,
   onOpenLearnToPlay,
 }: {
   seriesList: SeriesItem[];
   isDaily?: boolean;
+  onOpenAuth: () => void;
   onOpenLearnToPlay: () => void;
 }) {
   const navigate = useNavigate();
@@ -359,7 +352,9 @@ function GuessRouteWrapper({
   return (
     <TriviaGame
       seriesList={seriesList}
+      initialMode={isDaily ? 'daily' : 'endless'}
       onViewLeaderboard={() => navigate('/')}
+      onOpenAuth={onOpenAuth}
       onOpenLearnToPlay={onOpenLearnToPlay}
     />
   );
@@ -376,6 +371,7 @@ export default function App() {
   const [isMethodologyOpen, setIsMethodologyOpen] = useState(false);
   const [isLearnModalOpen, setIsLearnModalOpen] = useState(false);
   const [isHealthModalOpen, setIsHealthModalOpen] = useState(false);
+  useEscapeKey(isHealthModalOpen, () => setIsHealthModalOpen(false));
   const [seriesList, setSeriesList] = useState<SeriesItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string | null>(null);
@@ -623,6 +619,14 @@ export default function App() {
     return (
       <Routes>
         <Route path="/daily/:n" element={<DailySharePage />} />
+        <Route
+          path="*"
+          element={
+            <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4 text-arena-charcoal">
+              <NotFoundView />
+            </div>
+          }
+        />
       </Routes>
     );
   }
@@ -732,13 +736,13 @@ export default function App() {
       </header>
 
       {/* Shared Navigation Pill */}
-      <nav aria-label="Main Navigation" className="mb-6 sm:mb-12 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2 py-2">
-        <div className="inline-flex items-center bg-white/85 backdrop-blur-md p-1 sm:p-1.5 rounded-full border border-arena-border shadow-nav-pill whitespace-nowrap">
+      <nav aria-label="Main Navigation" className="mb-6 sm:mb-12 max-w-full px-2 py-2">
+        <div className="inline-flex flex-wrap items-center justify-center gap-0.5 sm:gap-1 bg-white/85 backdrop-blur-md p-1 sm:p-1.5 rounded-3xl sm:rounded-full border border-arena-border shadow-nav-pill">
           {navItems.map((item) => (
             <button
               key={item.tabKey}
               onClick={() => navigate(item.path)}
-              className={`px-3 sm:px-6 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-all duration-200 cursor-pointer ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-all duration-200 cursor-pointer whitespace-nowrap ${
                 activeTab === item.tabKey
                   ? 'text-white bg-arena-terracotta shadow-pill'
                   : 'text-arena-muted hover:text-arena-charcoal'
@@ -786,6 +790,7 @@ export default function App() {
               <GuessRouteWrapper
                 seriesList={seriesList}
                 isDaily={false}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
                 onOpenLearnToPlay={() => setIsLearnModalOpen(true)}
               />
             }
@@ -796,6 +801,7 @@ export default function App() {
               <GuessRouteWrapper
                 seriesList={seriesList}
                 isDaily={true}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
                 onOpenLearnToPlay={() => setIsLearnModalOpen(true)}
               />
             }
@@ -894,23 +900,21 @@ export default function App() {
         </button>
       </div>
 
-      <Suspense fallback={null}>
-        {isAuthModalOpen && (
-          <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
-        )}
-        {isMethodologyOpen && (
-          <MethodologyModal
-            isOpen={isMethodologyOpen}
-            onClose={() => setIsMethodologyOpen(false)}
-          />
-        )}
-        {isLearnModalOpen && (
-          <LearnToPlayModal
-            isOpen={isLearnModalOpen}
-            onClose={() => setIsLearnModalOpen(false)}
-          />
-        )}
-      </Suspense>
+      {isAuthModalOpen && (
+        <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
+      )}
+      {isMethodologyOpen && (
+        <MethodologyModal
+          isOpen={isMethodologyOpen}
+          onClose={() => setIsMethodologyOpen(false)}
+        />
+      )}
+      {isLearnModalOpen && (
+        <LearnToPlayModal
+          isOpen={isLearnModalOpen}
+          onClose={() => setIsLearnModalOpen(false)}
+        />
+      )}
       </div>
     </div>
   );

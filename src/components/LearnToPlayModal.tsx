@@ -1,5 +1,6 @@
 // ponytail: zero-dependency clean game rules modal matching TV Arena's warm minimalist aesthetic
 import React from 'react';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface LearnToPlayModalProps {
   isOpen: boolean;
@@ -7,6 +8,7 @@ interface LearnToPlayModalProps {
 }
 
 export function LearnToPlayModal({ isOpen, onClose }: LearnToPlayModalProps) {
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
 
   return (
@@ -17,8 +19,8 @@ export function LearnToPlayModal({ isOpen, onClose }: LearnToPlayModalProps) {
       onClick={onClose}
     >
       {/* Main Floating 'How to Play' Modal Component */}
-      <main
-        className="relative z-20 w-full max-w-[560px] bg-white rounded-[28px] border border-[#eae0d5] shadow-[0_20px_45px_-10px_rgba(70,50,40,0.12),0_0_1px_rgba(0,0,0,0.08)] p-6 sm:p-8 text-left transition-all duration-200 max-h-[92vh] overflow-y-auto"
+      <div
+        className="relative z-20 w-full max-w-[560px] bg-white rounded-[28px] border border-[#eae0d5] shadow-[0_20px_45px_-10px_rgba(70,50,40,0.12),0_0_1px_rgba(0,0,0,0.08)] p-6 sm:p-8 text-left transition-all duration-200 max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Bar: Close Action */}
@@ -180,7 +182,7 @@ export function LearnToPlayModal({ isOpen, onClose }: LearnToPlayModalProps) {
             </svg>
           </button>
         </footer>
-      </main>
+      </div>
     </div>
   );
 }

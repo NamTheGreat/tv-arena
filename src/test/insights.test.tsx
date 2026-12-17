@@ -132,6 +132,29 @@ describe('charts are responsive', () => {
     expect(within(table as HTMLElement).getByText('Netflix')).toBeTruthy();
     expect(table.textContent).toMatch(/40%/);
   });
+
+  it('clamps scatter trendline endpoints within the plot area', () => {
+    const { container } = render(
+      <ScatterChart
+        title="Clamped"
+        xLabel="X"
+        yLabel="Y"
+        points={[
+          { x: 1, y: 10, title: 'a' },
+          { x: 5, y: 20, title: 'b' },
+        ]}
+        regression={{ n: 2, slope: 100, intercept: -200, r: 1, r2: 1 }}
+        logScale={false}
+      />,
+    );
+    const line = container.querySelector('[data-testid="trendline"]')!;
+    const y1 = Number(line.getAttribute('y1'));
+    const y2 = Number(line.getAttribute('y2'));
+    expect(y1).toBeGreaterThanOrEqual(12);
+    expect(y1).toBeLessThanOrEqual(232);
+    expect(y2).toBeGreaterThanOrEqual(12);
+    expect(y2).toBeLessThanOrEqual(232);
+  });
 });
 
 describe('InsightsView', () => {

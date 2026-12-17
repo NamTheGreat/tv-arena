@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { fetchUserDailyHistory, DailyHistoryEntry, DailyHistoryPage } from '../lib/dailyHistory';
 import { DailyResultCard } from './DailyResultCard';
 import { getDailyChallengeNumber, type StoredDailyResult } from '../lib/dailyChallenge';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface DailyHistoryViewProps {
   user: any;
@@ -16,6 +17,7 @@ export function DailyHistoryView({ user, onOpenAuth }: DailyHistoryViewProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedResult, setSelectedResult] = useState<StoredDailyResult | null>(null);
+  useEscapeKey(Boolean(selectedResult), () => setSelectedResult(null));
 
   useEffect(() => {
     document.title = 'Daily Challenge History — TV Arena';

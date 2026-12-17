@@ -7,9 +7,17 @@ interface Env extends DailyShareEnv {
 export const onRequest: PagesFunction<Env> = async ({ request, params, env }) => {
   const url = new URL(request.url);
   const result = await resolveDailyShare(String(params.n || ''), url.searchParams, env);
-  if (!result) return new Response('Invalid or unavailable daily result share.', { status: 404 });
 
   const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', request.url)));
+  if (!result) {
+    if (asset.ok) {
+      const headers = new Headers(asset.headers);
+      headers.set('content-type', 'text/html;charset=UTF-8');
+      headers.set('cache-control', 'no-store');
+      return new Response(await asset.text(), { status: 404, headers });
+    }
+    return new Response('Invalid or unavailable daily result share.', { status: 404 });
+  }
   if (!asset.ok) return asset;
 
   const imageUrl = new URL(`/og/daily/${result.dailyNumber}?${result.query}`, url.origin).toString();

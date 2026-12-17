@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface MethodologyModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ const DEFAULT_WEIGHTS: ScoreWeights = {
 export function MethodologyModal({ isOpen, onClose }: MethodologyModalProps) {
   const [weights, setWeights] = useState<ScoreWeights>(DEFAULT_WEIGHTS);
   const [loading, setLoading] = useState(false);
+  useEscapeKey(isOpen, onClose);
 
   useEffect(() => {
     if (!isOpen || !supabase) return;
