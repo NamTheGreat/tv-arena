@@ -63,8 +63,11 @@ const InsightsView = React.lazy(() =>
 const DailyHistoryView = React.lazy(() =>
   import('./components/DailyHistoryView').then((m) => ({ default: m.DailyHistoryView }))
 );
+const DeveloperPortalView = React.lazy(() =>
+  import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
+);
 
-type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights';
+type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'developers';
 
 function RouteLoadingFallback() {
   return (
@@ -414,6 +417,13 @@ export default function App() {
     if (location.pathname.startsWith('/friends')) return 'friends';
     if (location.pathname.startsWith('/hall-of-fame')) return 'records';
     if (location.pathname.startsWith('/insights')) return 'insights';
+    if (
+      location.pathname.startsWith('/developers') ||
+      location.pathname === '/developer' ||
+      location.pathname === '/api-docs'
+    ) {
+      return 'developers';
+    }
     return 'leaderboard';
   }, [location.pathname]);
 
@@ -644,8 +654,13 @@ export default function App() {
     );
   }
 
+  const isDeveloperRoute =
+    location.pathname.startsWith('/developers') ||
+    location.pathname === '/developer' ||
+    location.pathname === '/api-docs';
+
   // When static data is available, keep the app usable without Supabase.
-  if ((!isSupabaseConfigured && seriesList.length === 0) || dbError) {
+  if (!isDeveloperRoute && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
     return (
       <DatabaseStatusCard
         type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
@@ -656,7 +671,7 @@ export default function App() {
   }
 
   // Loading state while initially fetching live database rows
-  if (isLoading && seriesList.length === 0) {
+  if (!isDeveloperRoute && isLoading && seriesList.length === 0) {
     return (
       <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4">
         <header className="w-full text-center mb-6">
@@ -683,6 +698,7 @@ export default function App() {
     { label: 'Movers', tabKey: 'movers' as TabKey, path: '/movers' },
     { label: 'Hall of Fame', tabKey: 'records' as TabKey, path: '/hall-of-fame' },
     { label: 'Insights', tabKey: 'insights' as TabKey, path: '/insights' },
+    { label: 'Developers', tabKey: 'developers' as TabKey, path: '/developers' },
     ...(user ? [{ label: 'Watchlist', tabKey: 'watchlist' as TabKey, path: '/watchlist' }] : []),
     ...(user ? [{ label: 'Friends', tabKey: 'friends' as TabKey, path: '/friends' }] : []),
   ];
@@ -827,6 +843,12 @@ export default function App() {
             path="/history"
             element={<DailyHistoryView user={user} onOpenAuth={() => setIsAuthModalOpen(true)} />}
           />
+          <Route
+            path="/developers"
+            element={<DeveloperPortalView onOpenAuth={() => setIsAuthModalOpen(true)} />}
+          />
+          <Route path="/developer" element={<Navigate to="/developers" replace />} />
+          <Route path="/api-docs" element={<Navigate to="/developers" replace />} />
           <Route path="*" element={<NotFoundView />} />
         </Routes>
       </Suspense>
@@ -865,6 +887,14 @@ export default function App() {
         >
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           <span>Pipeline Health</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/developers')}
+          className="px-2.5 sm:px-3 py-1 bg-white/70 hover:bg-white rounded-full border border-arena-border transition-colors text-[11px] sm:text-xs font-medium text-stone-700 cursor-pointer"
+        >
+          Developers &amp; API
         </button>
       </footer>
 

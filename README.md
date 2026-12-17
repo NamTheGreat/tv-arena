@@ -288,18 +288,22 @@ TV Arena uses Cloudflare Pages Functions to serve edge-rendered OpenGraph metada
 ### Edge Endpoints:
 - `/arena/:a/:b`: Server-side injects dynamic OG and Twitter metadata into `index.html` (e.g. `The Boys vs Fallout | TV Arena Battle`) while preserving full Single-Page-Application client capabilities.
 - `/og/:a/:b`: Generates an on-the-fly 1200x630 battle card PNG using `workers-og` featuring both contender titles, live 7-day buzz scores (aliasing `current_7d_score`), and an engagement momentum bar.
+- `/v1/leaderboard`, `/v1/shows/:slug/telemetry`, `/v1/breakouts`, `/v1/openapi.json`: Public versioned REST API with SHA-256 hashed API key authentication, sliding-window KV rate limiting (`60 req/min` default, in-memory fallback locally), edge caching, and OpenAPI 3.1.0 docs explored on `/developers`.
 
-### Cloudflare Environment Variables:
-Configure these in **Cloudflare Pages > Settings > Environment variables**:
+### Cloudflare Environment Variables & Bindings:
+Configure these in **Cloudflare Pages > Settings > Environment variables** and **Functions > KV namespace bindings**:
 - `VITE_SUPABASE_URL` / `SUPABASE_URL`: Your Supabase project URL (e.g. `https://xyz.supabase.co`).
 - `VITE_SUPABASE_ANON_KEY` / `SUPABASE_ANON_KEY`: Your Supabase public anonymous API key.
+- `SUPABASE_SERVICE_ROLE_KEY` *(optional)*: Used preferentially by API key verification when configured.
+- `API_RATE_LIMIT_KV` *(KV namespace binding)*: Enforces distributed per-key rate limits across edge requests (falls back safely to an in-memory window when unbound locally).
 
 ### Local Edge Function Testing:
 ```bash
 npm run build
-npx wrangler pages dev dist --port 8788
+npx wrangler pages dev dist --kv API_RATE_LIMIT_KV --port 8788
 curl -s -A "Twitterbot" http://localhost:8788/arena/the-boys/fallout
 curl -s http://localhost:8788/og/the-boys/fallout | file -
+curl -s http://localhost:8788/v1/openapi.json
 ```
 
 ---
