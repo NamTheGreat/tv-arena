@@ -63,8 +63,19 @@ const InsightsView = React.lazy(() =>
 const DailyHistoryView = React.lazy(() =>
   import('./components/DailyHistoryView').then((m) => ({ default: m.DailyHistoryView }))
 );
+const ArticlesIndexView = React.lazy(() =>
+  import('./components/ArticlesIndexView').then((m) => ({ default: m.ArticlesIndexView }))
+);
+const ArticleDetailView = React.lazy(() =>
+  import('./components/ArticleDetailView').then((m) => ({ default: m.ArticleDetailView }))
+);
 
-type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights';
+type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'articles';
+
+function EditorialSlugRedirect() {
+  const { slug } = useParams<{ slug: string }>();
+  return <Navigate to={slug ? `/articles/${slug}` : '/articles'} replace />;
+}
 
 function RouteLoadingFallback() {
   return (
@@ -414,6 +425,7 @@ export default function App() {
     if (location.pathname.startsWith('/friends')) return 'friends';
     if (location.pathname.startsWith('/hall-of-fame')) return 'records';
     if (location.pathname.startsWith('/insights')) return 'insights';
+    if (location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial')) return 'articles';
     return 'leaderboard';
   }, [location.pathname]);
 
@@ -644,8 +656,12 @@ export default function App() {
     );
   }
 
+  const isEditorialRoute =
+    location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial');
+
   // When static data is available, keep the app usable without Supabase.
-  if ((!isSupabaseConfigured && seriesList.length === 0) || dbError) {
+  // Editorial routes always stay readable and surface honest telemetry fallbacks inline.
+  if (!isEditorialRoute && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
     return (
       <DatabaseStatusCard
         type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
@@ -656,7 +672,7 @@ export default function App() {
   }
 
   // Loading state while initially fetching live database rows
-  if (isLoading && seriesList.length === 0) {
+  if (!isEditorialRoute && isLoading && seriesList.length === 0) {
     return (
       <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4">
         <header className="w-full text-center mb-6">
@@ -683,6 +699,7 @@ export default function App() {
     { label: 'Movers', tabKey: 'movers' as TabKey, path: '/movers' },
     { label: 'Hall of Fame', tabKey: 'records' as TabKey, path: '/hall-of-fame' },
     { label: 'Insights', tabKey: 'insights' as TabKey, path: '/insights' },
+    { label: 'Articles', tabKey: 'articles' as TabKey, path: '/articles' },
     ...(user ? [{ label: 'Watchlist', tabKey: 'watchlist' as TabKey, path: '/watchlist' }] : []),
     ...(user ? [{ label: 'Friends', tabKey: 'friends' as TabKey, path: '/friends' }] : []),
   ];
@@ -823,6 +840,13 @@ export default function App() {
           <Route path="/friends" element={<FriendsView onOpenAuth={() => setIsAuthModalOpen(true)} />} />
           <Route path="/hall-of-fame" element={<HallOfFameView />} />
           <Route path="/insights" element={<InsightsView />} />
+          <Route path="/articles" element={<ArticlesIndexView seriesList={seriesList} />} />
+          <Route
+            path="/articles/:slug"
+            element={<ArticleDetailView seriesList={seriesList} telemetryLoading={isLoading} />}
+          />
+          <Route path="/editorial" element={<Navigate to="/articles" replace />} />
+          <Route path="/editorial/:slug" element={<EditorialSlugRedirect />} />
           <Route
             path="/history"
             element={<DailyHistoryView user={user} onOpenAuth={() => setIsAuthModalOpen(true)} />}

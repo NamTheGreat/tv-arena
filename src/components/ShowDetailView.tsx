@@ -8,6 +8,7 @@ import { getSignalFreshness, SignalStatus } from '../lib/signalFreshness';
 import { SecondarySignals } from './SecondarySignals';
 import { ShowComments } from './ShowComments';
 import { PremiereImpactCard } from './PremiereImpactCard';
+import { RelatedArticlesCard } from './editorial/RelatedArticlesCard';
 
 interface ShowDetailViewProps {
   seriesList: SeriesItem[];
@@ -274,6 +275,8 @@ export function ShowDetailView({
       </section>
 
       <PremiereImpactCard seriesId={show.id} />
+
+      <RelatedArticlesCard show={show} />
 
       <ShowComments seriesId={show.id} onOpenAuth={onOpenAuth} />
 
