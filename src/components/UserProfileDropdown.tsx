@@ -6,7 +6,7 @@ import { summarizeMoverPredictions } from '../lib/moverPredictionStats';
 export interface UserProfileDropdownProps {
   user: any;
   bestStreak: number;
-  onSelectTab: (tab: 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'watchlist' | 'movers' | 'history') => void;
+  onSelectTab: (tab: 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'watchlist' | 'movers' | 'history' | 'developers') => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
   onOpenMethodology: () => void;
@@ -505,6 +505,36 @@ export function UserProfileDropdown({
                   </svg>
                 </span>
                 <span className="text-sm font-medium">Movers & Predictions</span>
+              </div>
+            </button>
+
+            {/* Developer API Portal */}
+            <button
+              type="button"
+              onClick={() => {
+                onSelectTab('developers');
+                setIsOpen(false);
+              }}
+              className="w-full group flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-arena-surface transition-colors duration-150 text-stone-700 hover:text-stone-900 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-arena-muted group-hover:text-arena-terracotta transition-colors">
+                  <svg
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M8 9l-4 3 4 3m8-6l4 3-4 3m-5 4l2-14"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span className="text-sm font-medium">Developer API</span>
               </div>
             </button>
 
