@@ -69,12 +69,26 @@ const ArticlesIndexView = React.lazy(() =>
 const ArticleDetailView = React.lazy(() =>
   import('./components/ArticleDetailView').then((m) => ({ default: m.ArticleDetailView }))
 );
+const ForYouView = React.lazy(() =>
+  import('./components/ForYouView').then((m) => ({ default: m.ForYouView }))
+);
+const DeveloperPortalView = React.lazy(() =>
+  import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
+);
 
-type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'articles';
+type TabKey = 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'articles' | 'developers';
 
 function EditorialSlugRedirect() {
   const { slug } = useParams<{ slug: string }>();
   return <Navigate to={slug ? `/articles/${slug}` : '/articles'} replace />;
+}
+
+function isDevelopersPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/developers') ||
+    pathname === '/developer' ||
+    pathname === '/api-docs'
+  );
 }
 
 function RouteLoadingFallback() {
@@ -417,6 +431,7 @@ export default function App() {
 
   // Determine active tab from URL pathname
   const activeTab: TabKey = useMemo(() => {
+    if (location.pathname.startsWith('/for-you')) return 'for-you';
     if (location.pathname.startsWith('/arena')) return 'arena';
     if (location.pathname.startsWith('/charts')) return 'charts';
     if (location.pathname.startsWith('/guess')) return 'guess';
@@ -426,6 +441,7 @@ export default function App() {
     if (location.pathname.startsWith('/hall-of-fame')) return 'records';
     if (location.pathname.startsWith('/insights')) return 'insights';
     if (location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial')) return 'articles';
+    if (isDevelopersPath(location.pathname)) return 'developers';
     return 'leaderboard';
   }, [location.pathname]);
 
@@ -658,10 +674,12 @@ export default function App() {
 
   const isEditorialRoute =
     location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial');
+  const isDeveloperRoute = isDevelopersPath(location.pathname);
+  const bypassDbGate = isEditorialRoute || isDeveloperRoute;
 
   // When static data is available, keep the app usable without Supabase.
-  // Editorial routes always stay readable and surface honest telemetry fallbacks inline.
-  if (!isEditorialRoute && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
+  // Editorial and Developer Portal routes stay readable and surface honest fallbacks inline.
+  if (!bypassDbGate && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
     return (
       <DatabaseStatusCard
         type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
@@ -672,7 +690,7 @@ export default function App() {
   }
 
   // Loading state while initially fetching live database rows
-  if (!isEditorialRoute && isLoading && seriesList.length === 0) {
+  if (!bypassDbGate && isLoading && seriesList.length === 0) {
     return (
       <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4">
         <header className="w-full text-center mb-6">
@@ -693,6 +711,7 @@ export default function App() {
 
   const navItems = [
     { label: 'Leaderboard', tabKey: 'leaderboard' as TabKey, path: '/' },
+    { label: 'For You', tabKey: 'for-you' as TabKey, path: '/for-you' },
     { label: 'Contenders', tabKey: 'arena' as TabKey, path: '/arena' },
     { label: 'Charts', tabKey: 'charts' as TabKey, path: '/charts' },
     { label: 'Guess', tabKey: 'guess' as TabKey, path: '/guess' },
@@ -700,6 +719,7 @@ export default function App() {
     { label: 'Hall of Fame', tabKey: 'records' as TabKey, path: '/hall-of-fame' },
     { label: 'Insights', tabKey: 'insights' as TabKey, path: '/insights' },
     { label: 'Articles', tabKey: 'articles' as TabKey, path: '/articles' },
+    { label: 'Developers', tabKey: 'developers' as TabKey, path: '/developers' },
     ...(user ? [{ label: 'Watchlist', tabKey: 'watchlist' as TabKey, path: '/watchlist' }] : []),
     ...(user ? [{ label: 'Friends', tabKey: 'friends' as TabKey, path: '/friends' }] : []),
   ];
@@ -776,6 +796,20 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LeaderboardRouteWrapper {...leaderboardProps} />} />
           <Route
+            path="/for-you"
+            element={
+              <ForYouView
+                seriesList={seriesList}
+                watchlistIds={watchlist.seriesIds}
+                pendingWatchlistIds={watchlist.pendingSeriesIds}
+                watchlistLoading={watchlist.isLoading}
+                watchlistError={watchlist.error}
+                onToggleWatchlist={user ? watchlist.toggle : () => setIsAuthModalOpen(true)}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
+              />
+            }
+          />
+          <Route
             path="/watchlist"
             element={user
               ? <LeaderboardRouteWrapper {...leaderboardProps} watchlistOnly />
@@ -851,6 +885,12 @@ export default function App() {
             path="/history"
             element={<DailyHistoryView user={user} onOpenAuth={() => setIsAuthModalOpen(true)} />}
           />
+          <Route
+            path="/developers"
+            element={<DeveloperPortalView onOpenAuth={() => setIsAuthModalOpen(true)} />}
+          />
+          <Route path="/developer" element={<Navigate to="/developers" replace />} />
+          <Route path="/api-docs" element={<Navigate to="/developers" replace />} />
           <Route path="*" element={<NotFoundView />} />
         </Routes>
       </Suspense>
@@ -889,6 +929,14 @@ export default function App() {
         >
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           <span>Pipeline Health</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/developers')}
+          className="px-2.5 sm:px-3 py-1 bg-white/70 hover:bg-white rounded-full border border-arena-border transition-colors text-[11px] sm:text-xs font-medium text-stone-700 cursor-pointer"
+        >
+          Developers &amp; API
         </button>
       </footer>
 

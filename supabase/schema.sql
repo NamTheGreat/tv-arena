@@ -1496,3 +1496,440 @@ ALTER TABLE newsletter_drafts ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON newsletter_drafts FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON newsletter_drafts TO service_role;
+
+-- Personalized "For You" recommendations (#197): see migration 20261125000000_for_you_recommendations.sql
+CREATE INDEX IF NOT EXISTS user_watchlist_series_user_idx
+  ON public.user_watchlist (series_id, user_id);
+
+CREATE OR REPLACE FUNCTION public.get_for_you_recommendations(p_limit INT DEFAULT 12)
+RETURNS TABLE (
+  series_id UUID,
+  total_score NUMERIC,
+  collaborative_score NUMERIC,
+  affinity_score NUMERIC,
+  trajectory_score NUMERIC,
+  breakout_score NUMERIC,
+  matched_genre TEXT,
+  matched_network TEXT,
+  reason_type TEXT,
+  similar_to_series_id UUID
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_limit INT := LEAST(GREATEST(COALESCE(p_limit, 12), 1), 30);
+  v_watchlist_count INT;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  SELECT COUNT(*)::INT INTO v_watchlist_count
+  FROM public.user_watchlist w
+  WHERE w.user_id = v_uid;
+
+  IF v_watchlist_count < 3 THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  WITH anchor AS (
+    SELECT COALESCE(
+      MAX(t.recorded_date) FILTER (WHERE t.recorded_date <= (now() AT TIME ZONE 'UTC')::date),
+      (now() AT TIME ZONE 'UTC')::date
+    ) AS max_date
+    FROM public.series_daily_telemetry t
+  ),
+  my_watchlist AS (
+    SELECT w.series_id, w.created_at, s.genre_group, s.network_group
+    FROM public.user_watchlist w
+    JOIN public.series s ON s.id = w.series_id
+    WHERE w.user_id = v_uid
+  ),
+  my_recent_watchlist AS (
+    SELECT mw.series_id
+    FROM my_watchlist mw
+    ORDER BY mw.created_at DESC, mw.series_id ASC
+    LIMIT 25
+  ),
+  my_avg_score AS (
+    SELECT COALESCE(
+      AVG(LN(1.0 + sl.current_7d_score)) FILTER (WHERE sl.current_7d_score > 0),
+      0.0
+    )::NUMERIC AS avg_log_score
+    FROM my_watchlist mw
+    JOIN public.series_leaderboard sl ON sl.id = mw.series_id
+  ),
+  genre_weights AS (
+    SELECT mw.genre_group, (COUNT(*)::NUMERIC / v_watchlist_count::NUMERIC) AS share
+    FROM my_watchlist mw
+    GROUP BY mw.genre_group
+  ),
+  network_weights AS (
+    SELECT mw.network_group, (COUNT(*)::NUMERIC / v_watchlist_count::NUMERIC) AS share
+    FROM my_watchlist mw
+    WHERE mw.network_group <> 'Other'
+    GROUP BY mw.network_group
+  ),
+  peer_overlaps AS (
+    SELECT
+      pw.user_id,
+      COUNT(DISTINCT pw.series_id)::NUMERIC AS overlap_count
+    FROM public.user_watchlist pw
+    JOIN my_watchlist mw ON mw.series_id = pw.series_id
+    WHERE pw.user_id <> v_uid
+    GROUP BY pw.user_id
+  ),
+  peer_sizes AS (
+    SELECT
+      po.user_id,
+      po.overlap_count,
+      (po.overlap_count / SQRT(v_watchlist_count::NUMERIC * COUNT(*)::NUMERIC)) AS similarity
+    FROM peer_overlaps po
+    JOIN public.user_watchlist pw ON pw.user_id = po.user_id
+    GROUP BY po.user_id, po.overlap_count
+  ),
+  cf_candidates AS (
+    SELECT
+      pw.series_id,
+      SUM(ps.similarity) AS raw_cf
+    FROM peer_sizes ps
+    JOIN public.user_watchlist pw ON pw.user_id = ps.user_id
+    WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = pw.series_id)
+    GROUP BY pw.series_id
+    HAVING COUNT(DISTINCT ps.user_id) >= 2
+  ),
+  cf_top_anchor AS (
+    SELECT DISTINCT ON (pw.series_id)
+      pw.series_id,
+      mw_shared.series_id AS anchor_series_id
+    FROM peer_sizes ps
+    JOIN public.user_watchlist pw ON pw.user_id = ps.user_id
+    JOIN cf_candidates cfc ON cfc.series_id = pw.series_id
+    JOIN public.user_watchlist pw_shared ON pw_shared.user_id = ps.user_id
+    JOIN my_watchlist mw_shared ON mw_shared.series_id = pw_shared.series_id
+    GROUP BY pw.series_id, mw_shared.series_id
+    ORDER BY pw.series_id, SUM(ps.similarity) DESC, mw_shared.series_id ASC
+  ),
+  recent_daily AS (
+    SELECT
+      d.series_id,
+      d.recorded_date,
+      d.daily_score::DOUBLE PRECISION AS daily_score
+    FROM public.series_daily_scores d
+    CROSS JOIN anchor a
+    WHERE d.recorded_date > a.max_date - INTERVAL '30 days'
+      AND d.recorded_date <= a.max_date
+  ),
+  traj_pairs AS (
+    SELECT
+      cand.series_id,
+      watch.series_id AS watch_series_id,
+      GREATEST(0.0::DOUBLE PRECISION, CORR(cand.daily_score, watch.daily_score)) AS pos_corr
+    FROM recent_daily cand
+    JOIN recent_daily watch
+      ON watch.recorded_date = cand.recorded_date
+      AND watch.series_id <> cand.series_id
+    JOIN my_recent_watchlist mrw ON mrw.series_id = watch.series_id
+    WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = cand.series_id)
+    GROUP BY cand.series_id, watch.series_id
+    HAVING COUNT(*) >= 7
+      AND STDDEV_SAMP(cand.daily_score) > 0
+      AND STDDEV_SAMP(watch.daily_score) > 0
+  ),
+  traj_best AS (
+    SELECT DISTINCT ON (tp.series_id)
+      tp.series_id,
+      tp.pos_corr::NUMERIC AS best_corr,
+      tp.watch_series_id AS anchor_series_id
+    FROM traj_pairs tp
+    WHERE tp.pos_corr > 0
+    ORDER BY tp.series_id, tp.pos_corr DESC, tp.watch_series_id ASC
+  ),
+  recent_breakouts AS (
+    SELECT
+      b.series_id,
+      MAX(b.pct_over_baseline)::NUMERIC AS max_pct_over
+    FROM public.series_breakouts b
+    CROSS JOIN anchor a
+    WHERE b.detected_date >= a.max_date - 6
+      AND b.detected_date <= a.max_date
+    GROUP BY b.series_id
+  ),
+  affinity_anchor AS (
+    SELECT DISTINCT ON (sl.id)
+      sl.id AS series_id,
+      mw.series_id AS anchor_series_id
+    FROM public.series_leaderboard sl
+    JOIN my_watchlist mw
+      ON mw.genre_group = sl.genre_group
+      OR (sl.network_group <> 'Other' AND mw.network_group = sl.network_group)
+    WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw2 WHERE mw2.series_id = sl.id)
+    ORDER BY
+      sl.id,
+      (CASE WHEN mw.genre_group = sl.genre_group THEN 2 ELSE 0 END
+       + CASE WHEN sl.network_group <> 'Other' AND mw.network_group = sl.network_group THEN 1 ELSE 0 END) DESC,
+      mw.created_at DESC,
+      mw.series_id ASC
+  ),
+  scored AS (
+    SELECT
+      sl.id AS series_id,
+      sl.title,
+      sl.current_7d_score,
+      CASE WHEN gw.share IS NOT NULL THEN sl.genre_group ELSE NULL END AS matched_genre,
+      CASE WHEN nw.share IS NOT NULL THEN sl.network_group ELSE NULL END AS matched_network,
+      COALESCE(cf.raw_cf / (cf.raw_cf + 0.75), 0.0)::NUMERIC AS collab_s,
+      LEAST(
+        1.0,
+        0.70 * COALESCE(gw.share, 0.0) + 0.30 * COALESCE(nw.share, 0.0)
+      )::NUMERIC AS aff_s,
+      (
+        CASE
+          WHEN tb.best_corr IS NOT NULL THEN
+            0.75 * tb.best_corr + 0.25 * (
+              CASE WHEN sl.current_7d_score > 0 AND mas.avg_log_score > 0 THEN
+                1.0 - LEAST(1.0, ABS(LN(1.0 + sl.current_7d_score) - mas.avg_log_score) / GREATEST(mas.avg_log_score, 1.0))
+              ELSE 0.0 END
+            )
+          ELSE 0.0
+        END
+      )::NUMERIC AS traj_s,
+      (rb.max_pct_over IS NOT NULL) AS has_breakout,
+      LEAST(
+        1.0,
+        CASE
+          WHEN rb.max_pct_over IS NOT NULL THEN
+            GREATEST(0.5, LEAST(1.0, 0.5 + GREATEST(0.0, rb.max_pct_over) / 400.0))
+          WHEN sl.delta_pct IS NOT NULL AND sl.delta_pct > 0 THEN
+            0.40 * LEAST(1.0, sl.delta_pct / 100.0)
+          ELSE 0.0
+        END
+      )::NUMERIC AS brk_s,
+      cf_a.anchor_series_id AS cf_anchor_id,
+      tb.anchor_series_id AS traj_anchor_id,
+      aa.anchor_series_id AS aff_anchor_id
+    FROM public.series_leaderboard sl
+    CROSS JOIN my_avg_score mas
+    LEFT JOIN genre_weights gw ON gw.genre_group = sl.genre_group
+    LEFT JOIN network_weights nw ON nw.network_group = sl.network_group
+    LEFT JOIN cf_candidates cf ON cf.series_id = sl.id
+    LEFT JOIN cf_top_anchor cf_a ON cf_a.series_id = sl.id
+    LEFT JOIN traj_best tb ON tb.series_id = sl.id
+    LEFT JOIN recent_breakouts rb ON rb.series_id = sl.id
+    LEFT JOIN affinity_anchor aa ON aa.series_id = sl.id
+    WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = sl.id)
+  ),
+  classified AS (
+    SELECT
+      s.*,
+      CASE
+        WHEN (0.40 * s.collab_s) >= GREATEST(0.25 * s.aff_s, 0.20 * s.traj_s, 0.15 * s.brk_s) AND s.collab_s > 0 THEN 'collaborative'
+        WHEN (0.20 * s.traj_s) >= GREATEST(0.25 * s.aff_s, 0.15 * s.brk_s) AND s.traj_s > 0 AND s.traj_anchor_id IS NOT NULL THEN 'trajectory'
+        WHEN (0.15 * s.brk_s) >= (0.25 * s.aff_s) AND s.has_breakout THEN 'breakout'
+        WHEN s.aff_s > 0 THEN 'affinity'
+        WHEN s.has_breakout THEN 'breakout'
+        ELSE 'trajectory'
+      END AS computed_reason_type
+    FROM scored s
+    WHERE (s.current_7d_score > 0 OR s.collab_s > 0)
+      AND (s.collab_s > 0 OR s.aff_s > 0 OR s.traj_s > 0 OR s.has_breakout)
+  )
+  SELECT
+    c.series_id,
+    ROUND((0.40 * c.collab_s + 0.25 * c.aff_s + 0.20 * c.traj_s + 0.15 * c.brk_s)::NUMERIC, 4) AS total_score,
+    ROUND(c.collab_s, 4) AS collaborative_score,
+    ROUND(c.aff_s, 4) AS affinity_score,
+    ROUND(c.traj_s, 4) AS trajectory_score,
+    ROUND(c.brk_s, 4) AS breakout_score,
+    c.matched_genre,
+    c.matched_network,
+    c.computed_reason_type AS reason_type,
+    CASE c.computed_reason_type
+      WHEN 'collaborative' THEN c.cf_anchor_id
+      WHEN 'trajectory' THEN c.traj_anchor_id
+      ELSE c.aff_anchor_id
+    END AS similar_to_series_id
+  FROM classified c
+  ORDER BY
+    (0.40 * c.collab_s + 0.25 * c.aff_s + 0.20 * c.traj_s + 0.15 * c.brk_s) DESC,
+    c.collab_s DESC,
+    c.aff_s DESC,
+    c.current_7d_score DESC,
+    c.title ASC,
+    c.series_id ASC
+  LIMIT v_limit;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_for_you_recommendations(INT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_for_you_recommendations(INT) TO authenticated;
+
+-- Public REST API key management & SHA-256 verification (#200)
+CREATE TABLE IF NOT EXISTS public.api_keys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  rate_limit_rpm BIGINT NOT NULL DEFAULT 60,
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT api_keys_name_length CHECK (char_length(btrim(name)) BETWEEN 1 AND 64),
+  CONSTRAINT api_keys_name_no_control_chars CHECK (name !~ '[\x00-\x1F\x7F]'),
+  CONSTRAINT api_keys_prefix_format CHECK (key_prefix ~ '^tva_live_[A-Za-z0-9_-]{6}$'),
+  CONSTRAINT api_keys_hash_format CHECK (key_hash ~ '^[0-9a-f]{64}$'),
+  CONSTRAINT api_keys_rate_limit_range CHECK (rate_limit_rpm BETWEEN 1 AND 600)
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_created ON public.api_keys (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_api_keys_active_hash ON public.api_keys (key_hash) WHERE revoked_at IS NULL;
+
+ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.api_keys FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT (id, user_id, name, key_prefix, rate_limit_rpm, last_used_at, revoked_at, created_at)
+  ON public.api_keys TO authenticated;
+GRANT SELECT, UPDATE (last_used_at) ON TABLE public.api_keys TO service_role;
+
+DROP POLICY IF EXISTS "Users can read own api keys" ON public.api_keys;
+CREATE POLICY "Users can read own api keys"
+  ON public.api_keys
+  FOR SELECT TO authenticated
+  USING ((SELECT auth.uid()) = user_id);
+
+CREATE OR REPLACE FUNCTION public.create_api_key(p_name TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_clean_name TEXT := btrim(COALESCE(p_name, ''));
+  v_hex TEXT;
+  v_token TEXT;
+  v_raw_key TEXT;
+  v_prefix TEXT;
+  v_hash TEXT;
+  v_row public.api_keys%ROWTYPE;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required to create an API key';
+  END IF;
+
+  IF char_length(v_clean_name) < 1 OR char_length(v_clean_name) > 64 OR v_clean_name ~ '[\x00-\x1F\x7F]' THEN
+    RAISE EXCEPTION 'API key name must be 1 to 64 printable characters';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('api_keys:' || v_uid::text));
+
+  IF (SELECT COUNT(*) FROM public.api_keys WHERE user_id = v_uid AND revoked_at IS NULL) >= 5 THEN
+    RAISE EXCEPTION 'Active API key limit reached (max 5). Revoke an existing key first.';
+  END IF;
+
+  v_hex := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+  v_token := replace(
+    replace(
+      replace(
+        rtrim(encode(decode(v_hex, 'hex'), 'base64'), '='),
+        '+', '-'
+      ),
+      '/', '_'
+    ),
+    E'\n', ''
+  );
+  v_raw_key := 'tva_live_' || v_token;
+  v_prefix := left(v_raw_key, 15);
+  v_hash := encode(sha256(convert_to(v_raw_key, 'UTF8')), 'hex');
+
+  INSERT INTO public.api_keys (user_id, name, key_prefix, key_hash)
+  VALUES (v_uid, v_clean_name, v_prefix, v_hash)
+  RETURNING * INTO v_row;
+
+  RETURN jsonb_build_object(
+    'id', v_row.id,
+    'name', v_row.name,
+    'key_prefix', v_row.key_prefix,
+    'key', v_raw_key,
+    'rate_limit_rpm', v_row.rate_limit_rpm,
+    'created_at', v_row.created_at
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.create_api_key(TEXT) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.create_api_key(TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.revoke_api_key(p_key_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required to revoke an API key';
+  END IF;
+
+  UPDATE public.api_keys
+  SET revoked_at = now()
+  WHERE id = p_key_id
+    AND user_id = v_uid
+    AND revoked_at IS NULL;
+
+  RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.revoke_api_key(UUID) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.revoke_api_key(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.verify_api_key(p_key_hash TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_id UUID;
+  v_rpm BIGINT;
+  v_last_used TIMESTAMPTZ;
+BEGIN
+  IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{64}$' THEN
+    RETURN jsonb_build_object('valid', FALSE);
+  END IF;
+
+  SELECT id, rate_limit_rpm, last_used_at
+  INTO v_id, v_rpm, v_last_used
+  FROM public.api_keys
+  WHERE key_hash = p_key_hash
+    AND revoked_at IS NULL;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('valid', FALSE);
+  END IF;
+
+  IF v_last_used IS NULL OR v_last_used < now() - INTERVAL '5 minutes' THEN
+    UPDATE public.api_keys
+    SET last_used_at = now()
+    WHERE id = v_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'valid', TRUE,
+    'key_id', v_id,
+    'rate_limit_rpm', v_rpm
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.verify_api_key(TEXT) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.verify_api_key(TEXT) TO anon, authenticated, service_role;
