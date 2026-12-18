@@ -67,13 +67,18 @@ export async function resolveArticle(
 }
 
 export function buildArticleOgHtml(article: ArticleManifestEntry): string {
-  const showBadges = (article.shows || [])
-    .slice(0, 4)
-    .map(
-      (slug) =>
-        `<span style="font-size: 15px; font-weight: 700; color: #a34b25; background-color: #fcf0ea; padding: 6px 14px; border-radius: 9999px; border: 1px solid #f2dcd0;">${escapeHtml(slug)}</span>`
-    )
-    .join('');
+  const showBadges =
+    (article.shows || []).length > 0
+      ? article.shows
+          .slice(0, 4)
+          .map(
+            (slug) =>
+              `<span style="font-size: 15px; font-weight: 700; color: #a34b25; background-color: #fcf0ea; padding: 6px 14px; border-radius: 9999px; border: 1px solid #f2dcd0;">${escapeHtml(slug)}</span>`
+          )
+          .join('')
+      : (article.showIds || []).length > 0
+        ? `<span style="font-size: 15px; font-weight: 700; color: #a34b25; background-color: #fcf0ea; padding: 6px 14px; border-radius: 9999px; border: 1px solid #f2dcd0;">${article.showIds.length} Featured ${article.showIds.length === 1 ? 'Show' : 'Shows'}</span>`
+        : '';
 
   return `
     <div style="display: flex; flex-direction: column; width: 1200px; height: 630px; background-color: #faf6f0; padding: 48px 64px; font-family: sans-serif; justify-content: space-between; border: 12px solid #f4ede6; box-sizing: border-box;">

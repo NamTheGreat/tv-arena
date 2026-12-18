@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { SeriesItem } from '../../lib/supabase';
-import { articleMatchesShow, formatArticleDate, type EditorialArticleMeta } from '../../lib/articles';
+import { articleMatchesShow, formatArticleDate, type EditorialArticleMeta } from '../../lib/articleUtils';
 
 /** Optional reverse-discovery card on ShowDetailView; hides quietly if manifest is unavailable. */
 export function RelatedArticlesCard({ show }: { show: Pick<SeriesItem, 'id' | 'slug' | 'title'> }) {

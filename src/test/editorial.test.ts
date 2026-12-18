@@ -182,13 +182,24 @@ describe('editorial Cloudflare Pages Functions', () => {
       {
         slug: 'xss-check',
         title: 'Show <script>alert(1)</script> & Analysis',
-        summary: 'Summary "quoted" <img src=x onerror=alert(1)>',
+        summary: 'Summary "quoted" <img src=x onerror=alert(1)> $& $\' $100',
         author: 'A & B <Editor>',
         publishedAt: '2026-11-18',
         shows: ['severance'],
         showIds: [],
         tags: ['Sci-Fi'],
         readingTimeMinutes: 3,
+      },
+      {
+        slug: 'id-only-study',
+        title: 'UUID Linked Study',
+        summary: 'Uses showIds only.',
+        author: 'Editor',
+        publishedAt: '2026-11-19',
+        shows: [],
+        showIds: ['00000000-0000-4000-8000-000000000001'],
+        tags: ['Drama'],
+        readingTimeMinutes: 2,
       },
     ],
   };
@@ -239,7 +250,12 @@ describe('editorial Cloudflare Pages Functions', () => {
     const pageHtml = await pageRes.text();
     expect(pageHtml).toContain('<meta property="og:type" content="article" />');
     expect(pageHtml).toContain('https://tv-arena.pages.dev/og/articles/xss-check');
+    expect(pageHtml).toContain('$&amp; $&#39; $100');
+    expect(pageHtml.match(/<\/head>/g)).toHaveLength(1);
     expect(pageHtml).not.toContain('<script>alert(1)</script>');
+
+    const idOnlyOg = buildArticleOgHtml(manifestPayload.articles[1]);
+    expect(idOnlyOg).toContain('1 Featured Show');
 
     const notFoundRes = await articleOnRequest({
       request: new Request('https://tv-arena.pages.dev/articles/missing'),

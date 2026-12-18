@@ -56,7 +56,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, params, env }) =>
 
   let html = await assetResponse.text();
   html = html.replace(/<title>.*?<\/title>/i, '');
-  html = html.replace('</head>', `${metaTags}\n  </head>`);
+  html = html.replace('</head>', () => `${metaTags}\n  </head>`);
 
   const headers = new Headers(assetResponse.headers);
   headers.set('content-type', 'text/html;charset=UTF-8');

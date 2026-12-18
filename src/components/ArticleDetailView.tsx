@@ -87,6 +87,7 @@ export function ArticleDetailView({
   const unembeddedShowRefs = [
     ...article.shows.filter((s) => !inlineEmbeds.shows.has(s.toLowerCase())),
     ...article.showIds.filter((id) => {
+      if (inlineEmbeds.shows.has(id.toLowerCase())) return false;
       const resolved = linkedShows.find((show) => show.id.toLowerCase() === id.toLowerCase());
       return !resolved || !inlineEmbeds.shows.has(resolved.slug.toLowerCase());
     }),
@@ -96,7 +97,8 @@ export function ArticleDetailView({
     .filter(
       (candidate) =>
         candidate.slug !== article.slug &&
-        candidate.shows.some((s) => article.shows.includes(s))
+        (candidate.shows.some((s) => article.shows.includes(s)) ||
+          candidate.showIds.some((id) => article.showIds.includes(id)))
     )
     .slice(0, 2);
 
@@ -151,7 +153,7 @@ export function ArticleDetailView({
             <span>{article.readingTimeMinutes} min read</span>
           </div>
 
-          {article.shows.length > 0 && (
+          {(article.shows.length > 0 || article.showIds.length > 0) && (
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-600">
                 Linked Shows:
@@ -166,15 +168,21 @@ export function ArticleDetailView({
                       {show.title}
                     </Link>
                   ))
-                : article.shows.map((showSlug) => (
-                    <Link
-                      key={showSlug}
-                      to={`/show/${showSlug}`}
-                      className="rounded-full border border-[#EAE0D5] bg-[#FAF6F2] px-3 py-1 text-xs font-semibold text-stone-700 hover:border-arena-terracotta transition-colors"
-                    >
-                      {showSlug}
-                    </Link>
-                  ))}
+                : article.shows.length > 0
+                  ? article.shows.map((showSlug) => (
+                      <Link
+                        key={showSlug}
+                        to={`/show/${showSlug}`}
+                        className="rounded-full border border-[#EAE0D5] bg-[#FAF6F2] px-3 py-1 text-xs font-semibold text-stone-700 hover:border-arena-terracotta transition-colors"
+                      >
+                        {showSlug}
+                      </Link>
+                    ))
+                  : (
+                    <span className="rounded-full border border-[#EAE0D5] bg-[#FAF6F2] px-3 py-1 text-xs font-medium text-stone-600">
+                      {article.showIds.length} linked {article.showIds.length === 1 ? 'series' : 'series'}
+                    </span>
+                  )}
             </div>
           )}
         </header>

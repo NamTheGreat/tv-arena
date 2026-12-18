@@ -184,12 +184,16 @@ function renderBlock(
     case 'embed':
       if (block.kind === 'show' || block.kind === 'sparkline') {
         return (
-          <EditorialShowSparklineCard
-            key={key}
-            slugOrId={block.slugs[0]}
-            seriesList={seriesList}
-            telemetryLoading={telemetryLoading}
-          />
+          <React.Fragment key={key}>
+            {block.slugs.map((slugOrId, slugIdx) => (
+              <EditorialShowSparklineCard
+                key={`${key}-show-${slugIdx}-${slugOrId}`}
+                slugOrId={slugOrId}
+                seriesList={seriesList}
+                telemetryLoading={telemetryLoading}
+              />
+            ))}
+          </React.Fragment>
         );
       }
       if (block.kind === 'trajectory') {

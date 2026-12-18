@@ -14,10 +14,16 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
-function buildArticleRssItem(article, base) {
+function getPublishedArticles(articles) {
+  return [...articles]
+    .filter((article) => article && !article.draft && article.slug)
+    .sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)) || String(a.title).localeCompare(String(b.title)));
+}
+
+function buildArticleRssItem(article, base, now = new Date()) {
   const url = `${base}/articles/${encodeURIComponent(article.slug)}`;
   const pubDate = new Date(`${article.publishedAt}T12:00:00Z`);
-  const formattedDate = Number.isNaN(pubDate.getTime()) ? new Date().toUTCString() : pubDate.toUTCString();
+  const formattedDate = Number.isNaN(pubDate.getTime()) ? now.toUTCString() : pubDate.toUTCString();
   const descriptionParts = [article.summary];
   if (article.author) descriptionParts.push(`By ${article.author}`);
   if (Array.isArray(article.shows) && article.shows.length > 0) {
@@ -36,10 +42,8 @@ function buildArticleRssItem(article, base) {
 
 export function buildArticlesFeed({ articles = [], siteUrl = 'https://tv-arena.pages.dev', now = new Date() } = {}) {
   const base = siteUrl.replace(/\/$/, '');
-  const published = [...articles]
-    .filter((article) => article && !article.draft && article.slug)
-    .sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)) || String(a.title).localeCompare(String(b.title)));
-  const items = published.map((article) => buildArticleRssItem(article, base));
+  const published = getPublishedArticles(articles);
+  const items = published.map((article) => buildArticleRssItem(article, base, now));
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
@@ -98,12 +102,9 @@ export function buildMoversFeed({ movers = [], shows = [], breakouts = [], artic
     </item>`);
     });
 
-  [...articles]
-    .filter((article) => article && !article.draft && article.slug)
-    .sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)) || String(a.title).localeCompare(String(b.title)))
-    .forEach((article) => {
-      items.push(buildArticleRssItem(article, base));
-    });
+  getPublishedArticles(articles).forEach((article) => {
+    items.push(buildArticleRssItem(article, base, now));
+  });
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">

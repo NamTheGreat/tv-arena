@@ -227,18 +227,34 @@ function parseHeadingLine(trimmed: string): { level: 2 | 3 | 4; text: string } |
   return { level, text: headingText };
 }
 
-function isOrderedListLine(trimmed: string): string | null {
+function extractOrderedListItem(trimmed: string): string | null {
   let idx = 0;
   while (idx < trimmed.length && trimmed[idx] >= '0' && trimmed[idx] <= '9') idx += 1;
   if (idx === 0 || trimmed[idx] !== '.' || trimmed[idx + 1] !== ' ') return null;
   return trimmed.slice(idx + 2).trim();
 }
 
-function isUnorderedListLine(trimmed: string): string | null {
+function extractUnorderedListItem(trimmed: string): string | null {
   if ((trimmed.startsWith('- ') || trimmed.startsWith('* ')) && trimmed.length > 2) {
     return trimmed.slice(2).trim();
   }
   return null;
+}
+
+function collectListItems(
+  lines: string[],
+  startIndex: number,
+  extractor: (trimmed: string) => string | null
+): { items: InlineNode[][]; nextIndex: number } {
+  const items: InlineNode[][] = [];
+  let i = startIndex;
+  while (i < lines.length) {
+    const itemText = extractor(lines[i].trim());
+    if (itemText === null) break;
+    items.push(parseInlines(itemText));
+    i += 1;
+  }
+  return { items, nextIndex: i };
 }
 
 function isHorizontalRule(trimmed: string): boolean {
@@ -270,8 +286,8 @@ function isBlockStarter(trimmed: string): boolean {
     isHorizontalRule(trimmed) ||
     parseHeadingLine(trimmed) !== null ||
     parseDirectiveLine(trimmed) !== null ||
-    isUnorderedListLine(trimmed) !== null ||
-    isOrderedListLine(trimmed) !== null
+    extractUnorderedListItem(trimmed) !== null ||
+    extractOrderedListItem(trimmed) !== null
   );
 }
 
@@ -353,29 +369,17 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    const unorderedItem = isUnorderedListLine(trimmed);
-    if (unorderedItem !== null) {
-      const items: InlineNode[][] = [];
-      while (i < lines.length) {
-        const nextItem = isUnorderedListLine(lines[i].trim());
-        if (nextItem === null) break;
-        items.push(parseInlines(nextItem));
-        i += 1;
-      }
-      blocks.push({ type: 'list', ordered: false, items });
+    if (extractUnorderedListItem(trimmed) !== null) {
+      const collected = collectListItems(lines, i, extractUnorderedListItem);
+      blocks.push({ type: 'list', ordered: false, items: collected.items });
+      i = collected.nextIndex;
       continue;
     }
 
-    const orderedItem = isOrderedListLine(trimmed);
-    if (orderedItem !== null) {
-      const items: InlineNode[][] = [];
-      while (i < lines.length) {
-        const nextItem = isOrderedListLine(lines[i].trim());
-        if (nextItem === null) break;
-        items.push(parseInlines(nextItem));
-        i += 1;
-      }
-      blocks.push({ type: 'list', ordered: true, items });
+    if (extractOrderedListItem(trimmed) !== null) {
+      const collected = collectListItems(lines, i, extractOrderedListItem);
+      blocks.push({ type: 'list', ordered: true, items: collected.items });
+      i = collected.nextIndex;
       continue;
     }
 
