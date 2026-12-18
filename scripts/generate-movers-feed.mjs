@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchPostgrestRows } from './lib/fetchPostgrestRows.mjs';
+import { loadEditorialArticles } from './lib/loadEditorialArticles.mjs';
 
 export function escapeXml(value) {
   return String(value ?? '')
@@ -13,7 +14,53 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
-export function buildMoversFeed({ movers = [], shows = [], breakouts = [], siteUrl = 'https://tv-arena.pages.dev', now = new Date() } = {}) {
+function getPublishedArticles(articles) {
+  return [...articles]
+    .filter((article) => article && !article.draft && article.slug)
+    .sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)) || String(a.title).localeCompare(String(b.title)));
+}
+
+function buildArticleRssItem(article, base, now = new Date()) {
+  const url = `${base}/articles/${encodeURIComponent(article.slug)}`;
+  const pubDate = new Date(`${article.publishedAt}T12:00:00Z`);
+  const formattedDate = Number.isNaN(pubDate.getTime()) ? now.toUTCString() : pubDate.toUTCString();
+  const descriptionParts = [article.summary];
+  if (article.author) descriptionParts.push(`By ${article.author}`);
+  if (Array.isArray(article.shows) && article.shows.length > 0) {
+    descriptionParts.push(`Shows: ${article.shows.join(', ')}`);
+  }
+
+  return `    <item>
+      <title>${escapeXml(`Editorial: ${article.title}`)}</title>
+      <link>${escapeXml(url)}</link>
+      <guid isPermaLink="true">${escapeXml(url)}</guid>
+      <category>Editorial</category>
+      <description>${escapeXml(descriptionParts.join(' — '))}</description>
+      <pubDate>${formattedDate}</pubDate>
+    </item>`;
+}
+
+export function buildArticlesFeed({ articles = [], siteUrl = 'https://tv-arena.pages.dev', now = new Date() } = {}) {
+  const base = siteUrl.replace(/\/$/, '');
+  const published = getPublishedArticles(articles);
+  const items = published.map((article) => buildArticleRssItem(article, base, now));
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>TV Arena Editorial</title>
+    <link>${escapeXml(`${base}/articles`)}</link>
+    <description>Editorial analysis embedded alongside live TV Arena engagement telemetry.</description>
+    <language>en-us</language>
+    <lastBuildDate>${now.toUTCString()}</lastBuildDate>
+    <atom:link href="${escapeXml(`${base}/articles.xml`)}" rel="self" type="application/rss+xml" />
+${items.join('\n')}
+  </channel>
+</rss>
+`;
+}
+
+export function buildMoversFeed({ movers = [], shows = [], breakouts = [], articles = [], siteUrl = 'https://tv-arena.pages.dev', now = new Date() } = {}) {
   const base = siteUrl.replace(/\/$/, '');
   const latestPeriod = movers.reduce((latest, show) => show.period_start > latest ? show.period_start : latest, '');
   const eligible = movers.filter((show) => show.period_start === latestPeriod && show.delta_pct != null && Number.isFinite(Number(show.delta_pct)));
@@ -55,12 +102,16 @@ export function buildMoversFeed({ movers = [], shows = [], breakouts = [], siteU
     </item>`);
     });
 
+  getPublishedArticles(articles).forEach((article) => {
+    items.push(buildArticleRssItem(article, base, now));
+  });
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>TV Arena Weekly Movers</title>
     <link>${escapeXml(`${base}/movers`)}</link>
-    <description>Shows ranked by the change between the latest seven days and the prior seven days, with recent breakout detections.</description>
+    <description>Shows ranked by the change between the latest seven days and the prior seven days, recent breakout detections, and editorial analysis.</description>
     <language>en-us</language>
     <lastBuildDate>${now.toUTCString()}</lastBuildDate>
     <atom:link href="${escapeXml(`${base}/movers.xml`)}" rel="self" type="application/rss+xml" />
@@ -72,7 +123,7 @@ ${items.join('\n')}
 
 export const fetchRows = fetchPostgrestRows;
 
-export async function generate() {
+export async function generate({ rootDir = process.cwd() } = {}) {
   const siteUrl = process.env.VITE_SITE_URL || 'https://tv-arena.pages.dev';
   let movers = [];
   let shows = [];
@@ -100,9 +151,15 @@ export async function generate() {
     console.warn('Supabase build variables missing; generating a valid empty movers feed.');
   }
 
-  const destination = path.join(process.cwd(), 'public', 'movers.xml');
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, buildMoversFeed({ movers, shows, breakouts, siteUrl }), 'utf8');
+  const articles = loadEditorialArticles({
+    articlesDir: path.join(rootDir, 'content', 'articles'),
+    includeDrafts: false,
+  });
+
+  const publicDir = path.join(rootDir, 'public');
+  fs.mkdirSync(publicDir, { recursive: true });
+  fs.writeFileSync(path.join(publicDir, 'movers.xml'), buildMoversFeed({ movers, shows, breakouts, articles, siteUrl }), 'utf8');
+  fs.writeFileSync(path.join(publicDir, 'articles.xml'), buildArticlesFeed({ articles, siteUrl }), 'utf8');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
