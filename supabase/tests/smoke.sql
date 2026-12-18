@@ -1490,6 +1490,161 @@ BEGIN
   RAISE NOTICE '✓ Newsletter drafts verified.';
 END $$;
 
+-- 15. Public REST API keys: hashing at rest, column privileges, RLS, and verification RPC (#200)
+DO $$
+DECLARE
+  v_u1 UUID := gen_random_uuid();
+  v_u2 UUID := gen_random_uuid();
+  v_ok BOOLEAN;
+  v_n INT;
+  v_created JSONB;
+  v_raw_key TEXT;
+  v_key_id UUID;
+  v_stored_hash TEXT;
+  v_verify JSONB;
+  v_revoked BOOLEAN;
+BEGIN
+  RAISE NOTICE 'Testing public REST API keys...';
+
+  INSERT INTO auth.users (id, email) VALUES
+    (v_u1, 'api_dev_1@example.com'),
+    (v_u2, 'api_dev_2@example.com')
+  ON CONFLICT (id) DO NOTHING;
+
+  -- Table & column privileges
+  IF has_table_privilege('anon', 'public.api_keys', 'SELECT')
+     OR has_table_privilege('anon', 'public.api_keys', 'INSERT')
+     OR has_table_privilege('anon', 'public.api_keys', 'UPDATE')
+     OR has_table_privilege('anon', 'public.api_keys', 'DELETE') THEN
+    RAISE EXCEPTION 'anon must have zero table privileges on api_keys';
+  END IF;
+
+  IF has_table_privilege('authenticated', 'public.api_keys', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.api_keys', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.api_keys', 'DELETE')
+     OR has_column_privilege('authenticated', 'public.api_keys', 'key_hash', 'SELECT')
+     OR NOT has_column_privilege('authenticated', 'public.api_keys', 'key_prefix', 'SELECT') THEN
+    RAISE EXCEPTION 'authenticated privileges on api_keys must allow safe column SELECT only';
+  END IF;
+
+  IF has_function_privilege('anon', 'public.create_api_key(text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.revoke_api_key(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon must not execute key management RPCs';
+  END IF;
+
+  -- Direct read of key_hash (or SELECT *) as authenticated must fail
+  PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
+  SET LOCAL ROLE authenticated;
+  v_ok := FALSE;
+  BEGIN
+    EXECUTE 'SELECT key_hash FROM public.api_keys LIMIT 1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'authenticated must not read key_hash'; END IF;
+  v_ok := FALSE;
+  BEGIN
+    EXECUTE 'SELECT * FROM public.api_keys LIMIT 1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'authenticated must not SELECT * on api_keys'; END IF;
+
+  -- Name validation
+  FOR v_n IN 1..3 LOOP
+    v_ok := FALSE;
+    BEGIN
+      IF v_n = 1 THEN PERFORM public.create_api_key('   ');
+      ELSIF v_n = 2 THEN PERFORM public.create_api_key(repeat('a', 65));
+      ELSE PERFORM public.create_api_key('bad' || chr(10) || 'name');
+      END IF;
+    EXCEPTION WHEN raise_exception THEN
+      v_ok := TRUE;
+    END;
+    IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'invalid api key name accepted (case %)', v_n; END IF;
+  END LOOP;
+
+  -- Create key and verify hashed storage
+  v_created := public.create_api_key('  Research CLI  ');
+  v_raw_key := v_created->>'key';
+  v_key_id := (v_created->>'id')::UUID;
+  IF (v_created->>'name') <> 'Research CLI'
+     OR v_raw_key !~ '^tva_live_[A-Za-z0-9_-]{43}$'
+     OR (v_created->>'key_prefix') <> left(v_raw_key, 15)
+     OR (v_created->>'rate_limit_rpm')::BIGINT <> 60 THEN
+    RESET ROLE; RAISE EXCEPTION 'create_api_key returned unexpected payload: %', v_created;
+  END IF;
+
+  -- Safe column SELECT shows only own key
+  SELECT COUNT(*) INTO v_n FROM public.api_keys WHERE id = v_key_id;
+  IF v_n <> 1 THEN RESET ROLE; RAISE EXCEPTION 'owner must see own api key metadata'; END IF;
+
+  -- Enforce max 5 active keys per user
+  PERFORM public.create_api_key('Key 2');
+  PERFORM public.create_api_key('Key 3');
+  PERFORM public.create_api_key('Key 4');
+  PERFORM public.create_api_key('Key 5');
+  v_ok := FALSE;
+  BEGIN
+    PERFORM public.create_api_key('Key 6');
+  EXCEPTION WHEN raise_exception THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'active API key cap (5) did not trigger'; END IF;
+
+  -- Other user cannot see or revoke user 1's key
+  PERFORM set_config('request.jwt.claim.sub', v_u2::text, true);
+  SELECT COUNT(*) INTO v_n FROM public.api_keys WHERE id = v_key_id;
+  IF v_n <> 0 THEN RESET ROLE; RAISE EXCEPTION 'RLS leaked api key metadata to another user'; END IF;
+  v_revoked := public.revoke_api_key(v_key_id);
+  IF v_revoked THEN RESET ROLE; RAISE EXCEPTION 'other user must not revoke another user''s api key'; END IF;
+  RESET ROLE;
+
+  -- Stored hash matches SHA-256 of raw key and never equals raw key
+  SELECT key_hash INTO v_stored_hash FROM public.api_keys WHERE id = v_key_id;
+  IF v_stored_hash = v_raw_key
+     OR v_stored_hash <> encode(sha256(convert_to(v_raw_key, 'UTF8')), 'hex') THEN
+    RAISE EXCEPTION 'api key was not stored as expected SHA-256 hex digest';
+  END IF;
+
+  -- Verify active key as anon without leaking user_id or key_hash
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  SET LOCAL ROLE anon;
+  v_verify := public.verify_api_key(v_stored_hash);
+  IF (v_verify->>'valid')::BOOLEAN IS DISTINCT FROM TRUE
+     OR (v_verify->>'key_id')::UUID <> v_key_id
+     OR (v_verify->>'rate_limit_rpm')::BIGINT <> 60
+     OR v_verify ? 'user_id'
+     OR v_verify ? 'key_hash' THEN
+    RESET ROLE; RAISE EXCEPTION 'verify_api_key returned invalid or leaky payload: %', v_verify;
+  END IF;
+  IF (public.verify_api_key('not-a-sha256')->>'valid')::BOOLEAN IS DISTINCT FROM FALSE THEN
+    RESET ROLE; RAISE EXCEPTION 'verify_api_key must reject malformed hashes';
+  END IF;
+  RESET ROLE;
+
+  IF (SELECT last_used_at FROM public.api_keys WHERE id = v_key_id) IS NULL THEN
+    RAISE EXCEPTION 'verify_api_key did not record last_used_at';
+  END IF;
+
+  -- Owner revokes key, freeing a slot and failing subsequent verification
+  PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
+  SET LOCAL ROLE authenticated;
+  v_revoked := public.revoke_api_key(v_key_id);
+  IF NOT v_revoked THEN RESET ROLE; RAISE EXCEPTION 'owner could not revoke own api key'; END IF;
+  PERFORM public.create_api_key('Replacement Key');
+  RESET ROLE;
+
+  SET LOCAL ROLE anon;
+  v_verify := public.verify_api_key(v_stored_hash);
+  RESET ROLE;
+  IF (v_verify->>'valid')::BOOLEAN IS DISTINCT FROM FALSE THEN
+    RAISE EXCEPTION 'revoked api key must fail verification';
+  END IF;
+
+  RAISE NOTICE '✓ Public REST API keys verified (hashing, RLS, privileges, cap, revocation).';
+END $$;
+
 ROLLBACK;
 
 \echo '===================================='

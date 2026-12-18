@@ -489,6 +489,35 @@ export type Database = {
         }
         Relationships: []
       }
+      api_keys: {
+        Row: {
+          id: string
+          user_id: string
+          name: string
+          key_prefix: string
+          key_hash: string
+          rate_limit_rpm: number
+          last_used_at: string | null
+          revoked_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          name: string
+          key_prefix: string
+          key_hash: string
+          rate_limit_rpm?: number
+          last_used_at?: string | null
+          revoked_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          last_used_at?: string | null
+          revoked_at?: string | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       series_leaderboard: {
@@ -683,6 +712,24 @@ export type Database = {
           p_series_id: string
         }
         Returns: Database['public']['Tables']['mover_predictions']['Row']
+      }
+      create_api_key: {
+        Args: {
+          p_name: string
+        }
+        Returns: Json
+      }
+      revoke_api_key: {
+        Args: {
+          p_key_id: string
+        }
+        Returns: boolean
+      }
+      verify_api_key: {
+        Args: {
+          p_key_hash: string
+        }
+        Returns: Json
       }
     }
     Enums: {

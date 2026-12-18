@@ -94,7 +94,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Only handle same-origin GET requests for app shell, assets, and snapshot
-  if (url.origin !== self.location.origin) {
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/v1/')) {
     return;
   }
 
