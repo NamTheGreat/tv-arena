@@ -69,6 +69,14 @@ const DeveloperPortalView = React.lazy(() =>
 
 type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'developers';
 
+function isDevelopersPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/developers') ||
+    pathname === '/developer' ||
+    pathname === '/api-docs'
+  );
+}
+
 function RouteLoadingFallback() {
   return (
     <div className="w-full max-w-4xl mx-auto py-16 flex flex-col items-center justify-center animate-pulse">
@@ -417,13 +425,7 @@ export default function App() {
     if (location.pathname.startsWith('/friends')) return 'friends';
     if (location.pathname.startsWith('/hall-of-fame')) return 'records';
     if (location.pathname.startsWith('/insights')) return 'insights';
-    if (
-      location.pathname.startsWith('/developers') ||
-      location.pathname === '/developer' ||
-      location.pathname === '/api-docs'
-    ) {
-      return 'developers';
-    }
+    if (isDevelopersPath(location.pathname)) return 'developers';
     return 'leaderboard';
   }, [location.pathname]);
 
@@ -654,10 +656,7 @@ export default function App() {
     );
   }
 
-  const isDeveloperRoute =
-    location.pathname.startsWith('/developers') ||
-    location.pathname === '/developer' ||
-    location.pathname === '/api-docs';
+  const isDeveloperRoute = isDevelopersPath(location.pathname);
 
   // When static data is available, keep the app usable without Supabase.
   if (!isDeveloperRoute && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {

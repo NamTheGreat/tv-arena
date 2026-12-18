@@ -199,7 +199,7 @@ export function DeveloperPortalView({ onOpenAuth }: DeveloperPortalViewProps) {
       if (selectedDoc.authRequired && explorerApiKey.trim()) {
         headers['X-API-Key'] = explorerApiKey.trim();
       }
-      const res = await fetch(requestPath, { method: 'GET', headers });
+      const res = await fetch(requestPath, { method: 'GET', headers, cache: 'no-store' });
       const durationMs = Math.round(performance.now() - start);
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       const rawText = await res.text();

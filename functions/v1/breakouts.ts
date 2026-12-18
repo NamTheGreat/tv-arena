@@ -2,6 +2,7 @@ import { handlePublicApiRequest, type EndpointSpec } from './_shared/http';
 import {
   isValidSlug,
   parseIntParam,
+  parsePaginationParams,
   postgrestGet,
   utcDateOffset,
   type ApiEnv,
@@ -47,19 +48,8 @@ export const breakoutsSpec: EndpointSpec<BreakoutsParams> = {
     });
     if (!days.ok) return { ok: false, status: 400, message: days.message };
 
-    const limit = parseIntParam(url.searchParams.get('limit'), 'limit', {
-      defaultValue: 50,
-      min: 1,
-      max: 100,
-    });
-    if (!limit.ok) return { ok: false, status: 400, message: limit.message };
-
-    const offset = parseIntParam(url.searchParams.get('offset'), 'offset', {
-      defaultValue: 0,
-      min: 0,
-      max: 10000,
-    });
-    if (!offset.ok) return { ok: false, status: 400, message: offset.message };
+    const pagination = parsePaginationParams(url);
+    if (!pagination.ok) return { ok: false, status: 400, message: pagination.message };
 
     const rawSignal = url.searchParams.get('signal')?.trim() || '';
     let signal: string | null = null;
@@ -91,8 +81,8 @@ export const breakoutsSpec: EndpointSpec<BreakoutsParams> = {
     canonical.set('days', String(days.value));
     if (signal) canonical.set('signal', signal);
     if (slug) canonical.set('slug', slug);
-    canonical.set('limit', String(limit.value));
-    canonical.set('offset', String(offset.value));
+    canonical.set('limit', String(pagination.limit));
+    canonical.set('offset', String(pagination.offset));
 
     return {
       ok: true,
@@ -100,8 +90,8 @@ export const breakoutsSpec: EndpointSpec<BreakoutsParams> = {
         days: days.value,
         signal,
         slug,
-        limit: limit.value,
-        offset: offset.value,
+        limit: pagination.limit,
+        offset: pagination.offset,
       },
       cacheKeyPath: `/v1/breakouts?${canonical.toString()}`,
     };

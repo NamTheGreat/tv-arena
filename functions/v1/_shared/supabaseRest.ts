@@ -48,6 +48,68 @@ export function sanitizePostgrestSearch(value: string): string {
   return value.replace(/[*%_,()\\]/g, ' ').replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 80);
 }
 
+export function sanitizeIlikeLiteral(value: string): string {
+  return value.replace(/[\\%_*]/g, '').replace(/[\x00-\x1F\x7F]/g, '').trim();
+}
+
+export function parsePaginationParams(
+  url: URL,
+): { ok: true; limit: number; offset: number } | { ok: false; message: string } {
+  const limit = parseIntParam(url.searchParams.get('limit'), 'limit', {
+    defaultValue: 50,
+    min: 1,
+    max: 100,
+  });
+  if (!limit.ok) return { ok: false, message: limit.message };
+
+  const offset = parseIntParam(url.searchParams.get('offset'), 'offset', {
+    defaultValue: 0,
+    min: 0,
+    max: 10000,
+  });
+  if (!offset.ok) return { ok: false, message: offset.message };
+
+  return { ok: true, limit: limit.value, offset: offset.value };
+}
+
+export const LEADERBOARD_ROW_SELECT =
+  'id,tmdb_id,slug,title,network,network_group,genre_group,release_years,current_7d_score,previous_7d_score,delta_pct,rank';
+
+export interface LeaderboardRow {
+  id: string;
+  tmdb_id: number;
+  slug: string;
+  title: string;
+  network: string;
+  network_group: string;
+  genre_group: string;
+  release_years: string;
+  current_7d_score: number;
+  previous_7d_score: number | null;
+  delta_pct: number | null;
+  rank: number | null;
+}
+
+export const toNullableNumber = (value: unknown): number | null =>
+  value === null || value === undefined ? null : Number(value);
+
+export function serializeLeaderboardRow(row: LeaderboardRow) {
+  return {
+    id: row.id,
+    tmdb_id: Number(row.tmdb_id),
+    slug: row.slug,
+    title: row.title,
+    network: row.network,
+    network_group: row.network_group,
+    genre_group: row.genre_group,
+    release_years: row.release_years,
+    rank: toNullableNumber(row.rank),
+    current_7d_score: Number(row.current_7d_score ?? 0),
+    previous_7d_score: toNullableNumber(row.previous_7d_score),
+    delta_pct: toNullableNumber(row.delta_pct),
+  };
+}
+
 export function parseIntParam(
   raw: string | null,
   name: string,

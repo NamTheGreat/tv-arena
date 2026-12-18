@@ -191,7 +191,7 @@ export async function handlePublicApiRequest<TParams>(
   const cacheRequest = new Request(`https://cache.tv-arena.internal${parsed.cacheKeyPath}`, {
     method: 'GET',
   });
-  const sMaxAge = spec.edgeCacheTtlSeconds ?? 300;
+  const sMaxAge = spec.edgeCacheTtlSeconds ?? 60;
 
   if (cache) {
     try {

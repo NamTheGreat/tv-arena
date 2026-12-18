@@ -219,6 +219,7 @@ describe('DeveloperPortalView & helpers', () => {
     expect(fetchMock).toHaveBeenCalledWith('/v1/leaderboard?sort=score&limit=50&offset=0', {
       method: 'GET',
       headers: { Accept: 'application/json', 'X-API-Key': 'tva_live_demo12345' },
+      cache: 'no-store',
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send Request' }));

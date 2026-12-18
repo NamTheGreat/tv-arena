@@ -361,6 +361,48 @@ describe('Public Versioned REST API (/v1/*)', () => {
     expect(second.headers.get('x-ratelimit-limit')).toBe('30');
     expect(second.headers.get('x-ratelimit-remaining')).toBe('29');
     expect(leaderboardCalls).toBe(1);
+
+    const cachedEntry = await cache.match(
+      new Request('https://cache.tv-arena.internal/v1/leaderboard?sort=score&limit=50&offset=0'),
+    );
+    expect(cachedEntry?.headers.get('cache-control')).toContain('s-maxage=60');
+  });
+
+  it('accounts for bucket rollover in Retry-After when current bucket hits rate_limit_rpm = 1', async () => {
+    const fixedNow = Date.UTC(2026, 11, 17, 10, 0, 15);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/rpc/verify_api_key')) {
+        return new Response(JSON.stringify({ valid: true, key_id: KEY_ID_2, rate_limit_rpm: 1 }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    const ok = await handlePublicApiRequest(
+      {
+        request: new Request('https://tv-arena.test/v1/leaderboard', { headers: { 'X-API-Key': SECOND_KEY } }),
+        env: baseEnv,
+        cache: null,
+        nowMs: fixedNow,
+      },
+      leaderboardSpec,
+    );
+    expect(ok.status).toBe(200);
+
+    const limited = await handlePublicApiRequest(
+      {
+        request: new Request('https://tv-arena.test/v1/leaderboard', { headers: { 'X-API-Key': SECOND_KEY } }),
+        env: baseEnv,
+        cache: null,
+        nowMs: fixedNow + 1000,
+      },
+      leaderboardSpec,
+    );
+    expect(limited.status).toBe(429);
+    // 44s remaining in current bucket + 60s rollover cooldown for rpm=1
+    expect(limited.headers.get('retry-after')).toBe('104');
   });
 
   it('serves /v1/shows/:slug/telemetry chronologically and respects reddit_observed nullability', async () => {
@@ -538,6 +580,73 @@ describe('Public Versioned REST API (/v1/*)', () => {
       showTelemetrySpec,
     );
     expect(missingShow.status).toBe(404);
+
+    const wildcardPlatform = await handlePublicApiRequest(
+      {
+        request: new Request('https://tv-arena.test/v1/leaderboard?platform=%25', {
+          headers: { 'X-API-Key': VALID_KEY },
+        }),
+        env: baseEnv,
+        cache: null,
+      },
+      leaderboardSpec,
+    );
+    expect(wildcardPlatform.status).toBe(400);
+  });
+
+  it('fails closed with 502 and X-Cache BYPASS when a telemetry sub-query fails', async () => {
+    const cache = createMockCache();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/rpc/verify_api_key')) {
+        return new Response(JSON.stringify({ valid: true, key_id: KEY_ID_1, rate_limit_rpm: 60 }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/rest/v1/series_leaderboard')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'show-uuid-1',
+              tmdb_id: 95396,
+              slug: 'severance',
+              title: 'Severance',
+              network: 'Apple TV+',
+              network_group: 'Apple TV+',
+              genre_group: 'Drama & Sci-Fi',
+              release_years: '2024–2025',
+              current_7d_score: 50000,
+              previous_7d_score: 40000,
+              delta_pct: 25,
+              rank: 2,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/rest/v1/series_daily_telemetry')) {
+        return new Response('upstream error', { status: 500 });
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const res = await handlePublicApiRequest(
+      {
+        request: new Request('https://tv-arena.test/v1/shows/severance/telemetry', {
+          headers: { 'X-API-Key': VALID_KEY },
+        }),
+        env: baseEnv,
+        params: { slug: 'severance' },
+        cache,
+      },
+      showTelemetrySpec,
+    );
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-cache')).toBe('BYPASS');
+    const cached = await cache.match(
+      new Request('https://cache.tv-arena.internal/v1/shows/severance/telemetry?days=30'),
+    );
+    expect(cached).toBeUndefined();
   });
 
   it('serves flattened /v1/breakouts rows and validates filters', async () => {

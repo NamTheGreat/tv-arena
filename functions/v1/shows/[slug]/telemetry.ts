@@ -1,31 +1,20 @@
 import { handlePublicApiRequest, type EndpointSpec } from '../../_shared/http';
 import {
   isValidSlug,
+  LEADERBOARD_ROW_SELECT,
   parseIntParam,
   postgrestGet,
+  serializeLeaderboardRow,
+  toNullableNumber,
   utcDateOffset,
   type ApiEnv,
   type ApiPagesHandler,
+  type LeaderboardRow,
 } from '../../_shared/supabaseRest';
 
 interface ShowTelemetryParams {
   slug: string;
   days: number;
-}
-
-interface ShowLeaderboardRow {
-  id: string;
-  tmdb_id: number;
-  slug: string;
-  title: string;
-  network: string;
-  network_group: string;
-  genre_group: string;
-  release_years: string;
-  current_7d_score: number;
-  previous_7d_score: number | null;
-  delta_pct: number | null;
-  rank: number | null;
 }
 
 interface DailyScoreRow {
@@ -69,9 +58,6 @@ interface SeriesEventRow {
   source: string | null;
 }
 
-const toNullableNumber = (value: unknown): number | null =>
-  value === null || value === undefined ? null : Number(value);
-
 export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
   parseParams(url, routeParams) {
     const rawSlug = Array.isArray(routeParams.slug)
@@ -102,9 +88,9 @@ export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
   },
 
   async fetchData({ supabase, params }) {
-    const showRes = await postgrestGet<ShowLeaderboardRow[]>(
+    const showRes = await postgrestGet<LeaderboardRow[]>(
       supabase,
-      `series_leaderboard?slug=eq.${encodeURIComponent(params.slug)}&select=id,tmdb_id,slug,title,network,network_group,genre_group,release_years,current_7d_score,previous_7d_score,delta_pct,rank`,
+      `series_leaderboard?slug=eq.${encodeURIComponent(params.slug)}&select=${LEADERBOARD_ROW_SELECT}`,
     );
 
     if (!showRes.ok) {
@@ -150,16 +136,16 @@ export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
       ),
     ]);
 
-    if (!scoresRes.ok) {
+    if (!scoresRes.ok || !rawTelemetryRes.ok || !recentRes.ok || !contribRes.ok || !eventsRes.ok) {
       return {
         status: 502,
         code: 'upstream_error',
-        message: 'Failed to load daily telemetry scores.',
+        message: 'Failed to load complete show telemetry from upstream.',
       };
     }
 
     const rankByDate = new Map<string, number>();
-    if (recentRes.ok && Array.isArray(recentRes.data) && recentRes.data[0]) {
+    if (Array.isArray(recentRes.data) && recentRes.data[0]) {
       const dates = recentRes.data[0].daily_dates || [];
       const ranks = recentRes.data[0].daily_ranks || [];
       dates.forEach((date, idx) => {
@@ -171,7 +157,7 @@ export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
     }
 
     const obsByDate = new Map<string, DailyTelemetryObservation>();
-    if (rawTelemetryRes.ok && Array.isArray(rawTelemetryRes.data)) {
+    if (Array.isArray(rawTelemetryRes.data)) {
       for (const obs of rawTelemetryRes.data) {
         obsByDate.set(obs.recorded_date, obs);
       }
@@ -180,7 +166,9 @@ export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
     const scoreRows = [...(Array.isArray(scoresRes.data) ? scoresRes.data : [])].reverse();
     const telemetry = scoreRows.map((row) => {
       const obs = obsByDate.get(row.recorded_date);
-      const redditObserved = obs ? Boolean(obs.reddit_observed) : true;
+      const redditObserved = obs
+        ? Boolean(obs.reddit_observed)
+        : row.reddit_comments !== null || row.reddit_upvotes !== null;
       return {
         date: row.recorded_date,
         daily_score: Number(row.daily_score ?? 0),
@@ -200,35 +188,21 @@ export const showTelemetrySpec: EndpointSpec<ShowTelemetryParams> = {
       };
     });
 
-    const contrib = contribRes.ok && Array.isArray(contribRes.data) ? contribRes.data[0] : null;
-    const events =
-      eventsRes.ok && Array.isArray(eventsRes.data)
-        ? eventsRes.data.map((ev) => ({
-            date: ev.event_date,
-            kind: ev.kind,
-            label: ev.label,
-            source: ev.source ?? null,
-          }))
-        : [];
+    const contrib = Array.isArray(contribRes.data) ? contribRes.data[0] : null;
+    const events = Array.isArray(eventsRes.data)
+      ? eventsRes.data.map((ev) => ({
+          date: ev.event_date,
+          kind: ev.kind,
+          label: ev.label,
+          source: ev.source ?? null,
+        }))
+      : [];
 
     return {
       status: 200,
       body: {
         data: {
-          show: {
-            id: show.id,
-            tmdb_id: Number(show.tmdb_id),
-            slug: show.slug,
-            title: show.title,
-            network: show.network,
-            network_group: show.network_group,
-            genre_group: show.genre_group,
-            release_years: show.release_years,
-            rank: toNullableNumber(show.rank),
-            current_7d_score: Number(show.current_7d_score ?? 0),
-            previous_7d_score: toNullableNumber(show.previous_7d_score),
-            delta_pct: toNullableNumber(show.delta_pct),
-          },
+          show: serializeLeaderboardRow(show),
           signal_contributions_7d: contrib
             ? {
                 wiki_contribution: Number(contrib.wiki_contribution ?? 0),

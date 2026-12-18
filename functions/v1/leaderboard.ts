@@ -1,10 +1,14 @@
 import { handlePublicApiRequest, type EndpointSpec } from './_shared/http';
 import {
-  parseIntParam,
+  LEADERBOARD_ROW_SELECT,
+  parsePaginationParams,
   postgrestGet,
+  sanitizeIlikeLiteral,
   sanitizePostgrestSearch,
+  serializeLeaderboardRow,
   type ApiEnv,
   type ApiPagesHandler,
+  type LeaderboardRow,
 } from './_shared/supabaseRest';
 
 type LeaderboardSort = 'score' | 'growth' | 'new';
@@ -18,29 +22,10 @@ interface LeaderboardParams {
   offset: number;
 }
 
-interface LeaderboardRow {
-  id: string;
-  tmdb_id: number;
-  slug: string;
-  title: string;
-  network: string;
-  network_group: string;
-  genre_group: string;
-  release_years: string;
-  current_7d_score: number;
-  previous_7d_score: number | null;
-  delta_pct: number | null;
-  rank: number | null;
-}
-
-function escapeIlikeLiteral(value: string): string {
-  return value.replace(/[\\%_*]/g, '').trim();
-}
-
 export const leaderboardSpec: EndpointSpec<LeaderboardParams> = {
   parseParams(url) {
-    const rawPlatform = url.searchParams.get('platform')?.trim() || null;
-    const rawGenre = url.searchParams.get('genre')?.trim() || null;
+    const rawPlatformParam = url.searchParams.get('platform')?.trim() || null;
+    const rawGenreParam = url.searchParams.get('genre')?.trim() || null;
     const rawSearch = url.searchParams.get('q') ? sanitizePostgrestSearch(url.searchParams.get('q')!) : '';
     const rawSort = (url.searchParams.get('sort') || 'score').trim().toLowerCase();
 
@@ -53,45 +38,54 @@ export const leaderboardSpec: EndpointSpec<LeaderboardParams> = {
       };
     }
 
-    const limit = parseIntParam(url.searchParams.get('limit'), 'limit', {
-      defaultValue: 50,
-      min: 1,
-      max: 100,
-    });
-    if (!limit.ok) return { ok: false, status: 400, message: limit.message };
+    const pagination = parsePaginationParams(url);
+    if (!pagination.ok) return { ok: false, status: 400, message: pagination.message };
 
-    const offset = parseIntParam(url.searchParams.get('offset'), 'offset', {
-      defaultValue: 0,
-      min: 0,
-      max: 10000,
-    });
-    if (!offset.ok) return { ok: false, status: 400, message: offset.message };
-
-    if (rawPlatform && rawPlatform.length > 64) {
+    if (rawPlatformParam && rawPlatformParam.length > 64) {
       return { ok: false, status: 400, message: "Query parameter 'platform' is too long." };
     }
-    if (rawGenre && rawGenre.length > 64) {
+    if (rawGenreParam && rawGenreParam.length > 64) {
       return { ok: false, status: 400, message: "Query parameter 'genre' is too long." };
+    }
+
+    const platform = rawPlatformParam ? sanitizeIlikeLiteral(rawPlatformParam) : null;
+    if (rawPlatformParam && !platform) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'bad_request',
+        message: "Query parameter 'platform' must contain non-wildcard characters.",
+      };
+    }
+
+    const genre = rawGenreParam ? sanitizeIlikeLiteral(rawGenreParam) : null;
+    if (rawGenreParam && !genre) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'bad_request',
+        message: "Query parameter 'genre' must contain non-wildcard characters.",
+      };
     }
 
     const q = rawSearch.length > 0 ? rawSearch : null;
     const canonical = new URLSearchParams();
-    if (rawPlatform) canonical.set('platform', rawPlatform.toLowerCase());
-    if (rawGenre) canonical.set('genre', rawGenre.toLowerCase());
+    if (platform) canonical.set('platform', platform.toLowerCase());
+    if (genre) canonical.set('genre', genre.toLowerCase());
     if (q) canonical.set('q', q.toLowerCase());
     canonical.set('sort', rawSort);
-    canonical.set('limit', String(limit.value));
-    canonical.set('offset', String(offset.value));
+    canonical.set('limit', String(pagination.limit));
+    canonical.set('offset', String(pagination.offset));
 
     return {
       ok: true,
       value: {
-        platform: rawPlatform,
-        genre: rawGenre,
+        platform,
+        genre,
         q,
         sort: rawSort as LeaderboardSort,
-        limit: limit.value,
-        offset: offset.value,
+        limit: pagination.limit,
+        offset: pagination.offset,
       },
       cacheKeyPath: `/v1/leaderboard?${canonical.toString()}`,
     };
@@ -99,18 +93,13 @@ export const leaderboardSpec: EndpointSpec<LeaderboardParams> = {
 
   async fetchData({ supabase, params }) {
     const query = new URLSearchParams();
-    query.set(
-      'select',
-      'id,tmdb_id,slug,title,network,network_group,genre_group,release_years,current_7d_score,previous_7d_score,delta_pct,rank',
-    );
+    query.set('select', LEADERBOARD_ROW_SELECT);
 
     if (params.platform) {
-      const cleaned = escapeIlikeLiteral(params.platform);
-      if (cleaned) query.set('network_group', `ilike.${cleaned}`);
+      query.set('network_group', `ilike.${params.platform}`);
     }
     if (params.genre) {
-      const cleaned = escapeIlikeLiteral(params.genre);
-      if (cleaned) query.set('genre_group', `ilike.${cleaned}`);
+      query.set('genre_group', `ilike.${params.genre}`);
     }
     if (params.q) {
       query.set('title', `ilike.*${params.q}*`);
@@ -145,24 +134,7 @@ export const leaderboardSpec: EndpointSpec<LeaderboardParams> = {
     return {
       status: 200,
       body: {
-        data: rows.map((row) => ({
-          id: row.id,
-          tmdb_id: Number(row.tmdb_id),
-          slug: row.slug,
-          title: row.title,
-          network: row.network,
-          network_group: row.network_group,
-          genre_group: row.genre_group,
-          release_years: row.release_years,
-          rank: row.rank !== null && row.rank !== undefined ? Number(row.rank) : null,
-          current_7d_score: Number(row.current_7d_score ?? 0),
-          previous_7d_score:
-            row.previous_7d_score !== null && row.previous_7d_score !== undefined
-              ? Number(row.previous_7d_score)
-              : null,
-          delta_pct:
-            row.delta_pct !== null && row.delta_pct !== undefined ? Number(row.delta_pct) : null,
-        })),
+        data: rows.map(serializeLeaderboardRow),
         meta: {
           total: res.total ?? rows.length,
           limit: params.limit,

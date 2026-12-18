@@ -47,10 +47,16 @@ function evaluateSlidingWindow(
 
   if (effective + 1 > limit) {
     const secondsToBucketEnd = Math.max(1, Math.ceil((WINDOW_MS - elapsedMs) / 1000));
-    const retryAfterSeconds =
-      safePrev > 0
-        ? Math.min(secondsToBucketEnd, Math.max(1, Math.ceil(((effective + 1 - limit) / safePrev) * 60)))
-        : secondsToBucketEnd;
+    let retryAfterSeconds: number;
+    if (safeCurr >= limit) {
+      const nextBucketWait = Math.max(1, Math.ceil(((safeCurr + 1 - limit) / safeCurr) * 60));
+      retryAfterSeconds = secondsToBucketEnd + nextBucketWait;
+    } else {
+      retryAfterSeconds =
+        safePrev > 0
+          ? Math.min(secondsToBucketEnd, Math.max(1, Math.ceil(((effective + 1 - limit) / safePrev) * 60)))
+          : secondsToBucketEnd;
+    }
 
     return {
       result: {
