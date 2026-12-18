@@ -41,15 +41,20 @@ export function InsightsView() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <main className="space-y-6 w-full max-w-4xl">
       <header>
         <h1 className="font-serif text-3xl text-arena-charcoal">Market Insights</h1>
         <p className="mt-1 text-sm text-stone-600">Platform share, genre momentum and how engagement signals relate across shows.</p>
       </header>
       {state.status === 'loading' && <p role="status" className="text-sm text-stone-500">Loading insights…</p>}
-      {state.status === 'error' && <p role="alert" className="text-sm text-stone-600">{state.message}</p>}
+      {state.status === 'error' && (
+        <div role="alert" className="rounded-2xl border border-stone-200 bg-white/90 p-5 text-sm text-stone-700 space-y-1">
+          <p className="font-semibold text-arena-charcoal">Market Insights are unavailable right now.</p>
+          <p className="text-xs text-stone-600">{state.message}</p>
+        </div>
+      )}
       {state.status === 'ready' && <Insights platforms={state.platforms} genres={state.genres} points={state.points} />}
-    </div>
+    </main>
   );
 }
 

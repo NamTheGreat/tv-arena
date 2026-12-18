@@ -35,7 +35,7 @@ export function HallOfFameView() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <main className="space-y-6 w-full max-w-4xl">
       <header>
         <h1 className="font-serif text-3xl text-arena-charcoal">Hall of Fame</h1>
         <p className="mt-1 text-sm text-stone-600">All-time records across every tracked show, with the dates they happened.</p>
@@ -44,7 +44,7 @@ export function HallOfFameView() {
       {state.status === 'loading' && <p role="status" className="text-sm text-stone-500">Loading records…</p>}
       {state.status === 'error' && <p role="alert" className="text-sm text-stone-600">{state.message}</p>}
       {state.status === 'ready' && <Records rows={state.rows} />}
-    </div>
+    </main>
   );
 }
 

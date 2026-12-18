@@ -18,22 +18,16 @@ import { UserProfileDropdown } from './components/UserProfileDropdown';
 import { leaderboardScore } from './lib/derivedScore';
 import { isEmbedPath } from './lib/embed';
 import { orderTelemetryPages, readLeaderboardQuery } from './lib/leaderboard';
-import type { AuthModalMode } from './components/AuthModal';
 import { fetchArenaSnapshot } from './lib/snapshot';
 import { deriveHistoricalRanks } from './lib/historicalRank';
 import { useWatchlist } from './lib/useWatchlist';
 import { useOnlineStatus } from './lib/useOnlineStatus';
 import { OfflineBanner } from './components/OfflineBanner';
-
-const AuthModal = React.lazy(() =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
-);
-const MethodologyModal = React.lazy(() =>
-  import('./components/MethodologyModal').then((m) => ({ default: m.MethodologyModal }))
-);
-const LearnToPlayModal = React.lazy(() =>
-  import('./components/LearnToPlayModal').then((m) => ({ default: m.LearnToPlayModal }))
-);
+import { AuthModal, type AuthModalMode } from './components/AuthModal';
+import { MethodologyModal } from './components/MethodologyModal';
+import { LearnToPlayModal } from './components/LearnToPlayModal';
+import { NotFoundView } from './components/NotFoundView';
+import { useEscapeKey } from './lib/useEscapeKey';
 
 // Route components code-split with React.lazy
 const LeaderboardTable = React.lazy(() =>
@@ -54,9 +48,6 @@ const ShowDetailView = React.lazy(() =>
 const EmbedLeaderboard = React.lazy(() =>
   import('./components/EmbedLeaderboard').then((m) => ({ default: m.EmbedLeaderboard }))
 );
-const NotFoundView = React.lazy(() =>
-  import('./components/NotFoundView').then((m) => ({ default: m.NotFoundView }))
-);
 const MoversView = React.lazy(() =>
   import('./components/MoversView').then((m) => ({ default: m.MoversView }))
 );
@@ -72,8 +63,33 @@ const InsightsView = React.lazy(() =>
 const DailyHistoryView = React.lazy(() =>
   import('./components/DailyHistoryView').then((m) => ({ default: m.DailyHistoryView }))
 );
+const ArticlesIndexView = React.lazy(() =>
+  import('./components/ArticlesIndexView').then((m) => ({ default: m.ArticlesIndexView }))
+);
+const ArticleDetailView = React.lazy(() =>
+  import('./components/ArticleDetailView').then((m) => ({ default: m.ArticleDetailView }))
+);
+const ForYouView = React.lazy(() =>
+  import('./components/ForYouView').then((m) => ({ default: m.ForYouView }))
+);
+const DeveloperPortalView = React.lazy(() =>
+  import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
+);
 
-type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights';
+type TabKey = 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'articles' | 'developers';
+
+function EditorialSlugRedirect() {
+  const { slug } = useParams<{ slug: string }>();
+  return <Navigate to={slug ? `/articles/${slug}` : '/articles'} replace />;
+}
+
+function isDevelopersPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/developers') ||
+    pathname === '/developer' ||
+    pathname === '/api-docs'
+  );
+}
 
 function RouteLoadingFallback() {
   return (
@@ -342,10 +358,12 @@ function ChartsRouteWrapper({ seriesList }: { seriesList: SeriesItem[] }) {
 function GuessRouteWrapper({
   seriesList,
   isDaily = false,
+  onOpenAuth,
   onOpenLearnToPlay,
 }: {
   seriesList: SeriesItem[];
   isDaily?: boolean;
+  onOpenAuth: () => void;
   onOpenLearnToPlay: () => void;
 }) {
   const navigate = useNavigate();
@@ -359,7 +377,9 @@ function GuessRouteWrapper({
   return (
     <TriviaGame
       seriesList={seriesList}
+      initialMode={isDaily ? 'daily' : 'endless'}
       onViewLeaderboard={() => navigate('/')}
+      onOpenAuth={onOpenAuth}
       onOpenLearnToPlay={onOpenLearnToPlay}
     />
   );
@@ -376,6 +396,7 @@ export default function App() {
   const [isMethodologyOpen, setIsMethodologyOpen] = useState(false);
   const [isLearnModalOpen, setIsLearnModalOpen] = useState(false);
   const [isHealthModalOpen, setIsHealthModalOpen] = useState(false);
+  useEscapeKey(isHealthModalOpen, () => setIsHealthModalOpen(false));
   const [seriesList, setSeriesList] = useState<SeriesItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string | null>(null);
@@ -410,6 +431,7 @@ export default function App() {
 
   // Determine active tab from URL pathname
   const activeTab: TabKey = useMemo(() => {
+    if (location.pathname.startsWith('/for-you')) return 'for-you';
     if (location.pathname.startsWith('/arena')) return 'arena';
     if (location.pathname.startsWith('/charts')) return 'charts';
     if (location.pathname.startsWith('/guess')) return 'guess';
@@ -418,6 +440,8 @@ export default function App() {
     if (location.pathname.startsWith('/friends')) return 'friends';
     if (location.pathname.startsWith('/hall-of-fame')) return 'records';
     if (location.pathname.startsWith('/insights')) return 'insights';
+    if (location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial')) return 'articles';
+    if (isDevelopersPath(location.pathname)) return 'developers';
     return 'leaderboard';
   }, [location.pathname]);
 
@@ -623,6 +647,14 @@ export default function App() {
     return (
       <Routes>
         <Route path="/daily/:n" element={<DailySharePage />} />
+        <Route
+          path="*"
+          element={
+            <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4 text-arena-charcoal">
+              <NotFoundView />
+            </div>
+          }
+        />
       </Routes>
     );
   }
@@ -640,8 +672,14 @@ export default function App() {
     );
   }
 
+  const isEditorialRoute =
+    location.pathname.startsWith('/articles') || location.pathname.startsWith('/editorial');
+  const isDeveloperRoute = isDevelopersPath(location.pathname);
+  const bypassDbGate = isEditorialRoute || isDeveloperRoute;
+
   // When static data is available, keep the app usable without Supabase.
-  if ((!isSupabaseConfigured && seriesList.length === 0) || dbError) {
+  // Editorial and Developer Portal routes stay readable and surface honest fallbacks inline.
+  if (!bypassDbGate && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
     return (
       <DatabaseStatusCard
         type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
@@ -652,7 +690,7 @@ export default function App() {
   }
 
   // Loading state while initially fetching live database rows
-  if (isLoading && seriesList.length === 0) {
+  if (!bypassDbGate && isLoading && seriesList.length === 0) {
     return (
       <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4">
         <header className="w-full text-center mb-6">
@@ -673,12 +711,15 @@ export default function App() {
 
   const navItems = [
     { label: 'Leaderboard', tabKey: 'leaderboard' as TabKey, path: '/' },
+    { label: 'For You', tabKey: 'for-you' as TabKey, path: '/for-you' },
     { label: 'Contenders', tabKey: 'arena' as TabKey, path: '/arena' },
     { label: 'Charts', tabKey: 'charts' as TabKey, path: '/charts' },
     { label: 'Guess', tabKey: 'guess' as TabKey, path: '/guess' },
     { label: 'Movers', tabKey: 'movers' as TabKey, path: '/movers' },
     { label: 'Hall of Fame', tabKey: 'records' as TabKey, path: '/hall-of-fame' },
     { label: 'Insights', tabKey: 'insights' as TabKey, path: '/insights' },
+    { label: 'Articles', tabKey: 'articles' as TabKey, path: '/articles' },
+    { label: 'Developers', tabKey: 'developers' as TabKey, path: '/developers' },
     ...(user ? [{ label: 'Watchlist', tabKey: 'watchlist' as TabKey, path: '/watchlist' }] : []),
     ...(user ? [{ label: 'Friends', tabKey: 'friends' as TabKey, path: '/friends' }] : []),
   ];
@@ -732,13 +773,13 @@ export default function App() {
       </header>
 
       {/* Shared Navigation Pill */}
-      <nav aria-label="Main Navigation" className="mb-6 sm:mb-12 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2 py-2">
-        <div className="inline-flex items-center bg-white/85 backdrop-blur-md p-1 sm:p-1.5 rounded-full border border-arena-border shadow-nav-pill whitespace-nowrap">
+      <nav aria-label="Main Navigation" className="mb-6 sm:mb-12 max-w-full px-2 py-2">
+        <div className="inline-flex flex-wrap items-center justify-center gap-0.5 sm:gap-1 bg-white/85 backdrop-blur-md p-1 sm:p-1.5 rounded-3xl sm:rounded-full border border-arena-border shadow-nav-pill">
           {navItems.map((item) => (
             <button
               key={item.tabKey}
               onClick={() => navigate(item.path)}
-              className={`px-3 sm:px-6 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-all duration-200 cursor-pointer ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-all duration-200 cursor-pointer whitespace-nowrap ${
                 activeTab === item.tabKey
                   ? 'text-white bg-arena-terracotta shadow-pill'
                   : 'text-arena-muted hover:text-arena-charcoal'
@@ -754,6 +795,20 @@ export default function App() {
       <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
           <Route path="/" element={<LeaderboardRouteWrapper {...leaderboardProps} />} />
+          <Route
+            path="/for-you"
+            element={
+              <ForYouView
+                seriesList={seriesList}
+                watchlistIds={watchlist.seriesIds}
+                pendingWatchlistIds={watchlist.pendingSeriesIds}
+                watchlistLoading={watchlist.isLoading}
+                watchlistError={watchlist.error}
+                onToggleWatchlist={user ? watchlist.toggle : () => setIsAuthModalOpen(true)}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
+              />
+            }
+          />
           <Route
             path="/watchlist"
             element={user
@@ -786,6 +841,7 @@ export default function App() {
               <GuessRouteWrapper
                 seriesList={seriesList}
                 isDaily={false}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
                 onOpenLearnToPlay={() => setIsLearnModalOpen(true)}
               />
             }
@@ -796,6 +852,7 @@ export default function App() {
               <GuessRouteWrapper
                 seriesList={seriesList}
                 isDaily={true}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
                 onOpenLearnToPlay={() => setIsLearnModalOpen(true)}
               />
             }
@@ -817,10 +874,23 @@ export default function App() {
           <Route path="/friends" element={<FriendsView onOpenAuth={() => setIsAuthModalOpen(true)} />} />
           <Route path="/hall-of-fame" element={<HallOfFameView />} />
           <Route path="/insights" element={<InsightsView />} />
+          <Route path="/articles" element={<ArticlesIndexView seriesList={seriesList} />} />
+          <Route
+            path="/articles/:slug"
+            element={<ArticleDetailView seriesList={seriesList} telemetryLoading={isLoading} />}
+          />
+          <Route path="/editorial" element={<Navigate to="/articles" replace />} />
+          <Route path="/editorial/:slug" element={<EditorialSlugRedirect />} />
           <Route
             path="/history"
             element={<DailyHistoryView user={user} onOpenAuth={() => setIsAuthModalOpen(true)} />}
           />
+          <Route
+            path="/developers"
+            element={<DeveloperPortalView onOpenAuth={() => setIsAuthModalOpen(true)} />}
+          />
+          <Route path="/developer" element={<Navigate to="/developers" replace />} />
+          <Route path="/api-docs" element={<Navigate to="/developers" replace />} />
           <Route path="*" element={<NotFoundView />} />
         </Routes>
       </Suspense>
@@ -860,6 +930,14 @@ export default function App() {
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           <span>Pipeline Health</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/developers')}
+          className="px-2.5 sm:px-3 py-1 bg-white/70 hover:bg-white rounded-full border border-arena-border transition-colors text-[11px] sm:text-xs font-medium text-stone-700 cursor-pointer"
+        >
+          Developers &amp; API
+        </button>
       </footer>
 
       {isHealthModalOpen && (
@@ -894,23 +972,21 @@ export default function App() {
         </button>
       </div>
 
-      <Suspense fallback={null}>
-        {isAuthModalOpen && (
-          <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
-        )}
-        {isMethodologyOpen && (
-          <MethodologyModal
-            isOpen={isMethodologyOpen}
-            onClose={() => setIsMethodologyOpen(false)}
-          />
-        )}
-        {isLearnModalOpen && (
-          <LearnToPlayModal
-            isOpen={isLearnModalOpen}
-            onClose={() => setIsLearnModalOpen(false)}
-          />
-        )}
-      </Suspense>
+      {isAuthModalOpen && (
+        <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
+      )}
+      {isMethodologyOpen && (
+        <MethodologyModal
+          isOpen={isMethodologyOpen}
+          onClose={() => setIsMethodologyOpen(false)}
+        />
+      )}
+      {isLearnModalOpen && (
+        <LearnToPlayModal
+          isOpen={isLearnModalOpen}
+          onClose={() => setIsLearnModalOpen(false)}
+        />
+      )}
       </div>
     </div>
   );

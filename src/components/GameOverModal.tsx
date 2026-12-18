@@ -1,6 +1,7 @@
 // ponytail: zero-dependency share modal with navigator.clipboard, Wordle-style emoji grid, and daily run metrics
 import React, { useState } from 'react';
 import { getDailyChallengeNumber } from '../lib/dailyChallenge';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface GameOverModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ export function GameOverModal({
 }: GameOverModalProps) {
   const [copied, setCopied] = useState(false);
   const [showFormula, setShowFormula] = useState(false);
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -77,7 +79,7 @@ export function GameOverModal({
       onClick={onClose}
     >
       {/* Standalone Game Over Modal Card Component */}
-      <main
+      <div
         className="relative z-10 w-full max-w-[420px] bg-white rounded-[28px] border border-arena-border/90 shadow-modal overflow-hidden p-8 sm:p-9 text-center transition-all duration-300 animate-in fade-in zoom-in-95"
         onClick={(e) => e.stopPropagation()}
       >
@@ -232,7 +234,7 @@ export function GameOverModal({
             </p>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

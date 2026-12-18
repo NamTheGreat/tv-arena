@@ -1490,6 +1490,334 @@ BEGIN
   RAISE NOTICE '✓ Newsletter drafts verified.';
 END $$;
 
+-- 15. For You recommendations: collaborative filtering, affinity, trajectory, breakouts & privacy (#197)
+DO $$
+DECLARE
+  v_today DATE := (now() AT TIME ZONE 'UTC')::DATE;
+  v_u1 UUID := gen_random_uuid();
+  v_u2 UUID := gen_random_uuid();
+  v_u3 UUID := gen_random_uuid();
+  v_s1 UUID := gen_random_uuid();
+  v_s2 UUID := gen_random_uuid();
+  v_s3 UUID := gen_random_uuid();
+  v_s_cf UUID := gen_random_uuid();
+  v_s_aff UUID := gen_random_uuid();
+  v_s_traj UUID := gen_random_uuid();
+  v_s_brk UUID := gen_random_uuid();
+  v_s_unrel UUID := gen_random_uuid();
+  v_s_future UUID := gen_random_uuid();
+  v_n INT;
+  v_ok BOOLEAN;
+  v_fn_sig TEXT;
+  v_rec RECORD;
+  v_cf_total NUMERIC;
+  v_unrel_total NUMERIC;
+BEGIN
+  RAISE NOTICE 'Testing For You recommendations & privacy boundaries...';
+  DELETE FROM series_daily_telemetry;
+  DELETE FROM series_breakouts;
+
+  -- Function privilege checks: anon blocked, authenticated permitted
+  IF has_function_privilege('anon', 'public.get_for_you_recommendations(integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon must not execute get_for_you_recommendations';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.get_for_you_recommendations(integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'authenticated must be allowed to execute get_for_you_recommendations';
+  END IF;
+
+  SELECT pg_get_function_result('public.get_for_you_recommendations(integer)'::regprocedure) INTO v_fn_sig;
+  IF v_fn_sig ILIKE '%user_id%' OR v_fn_sig ILIKE '%username%' OR v_fn_sig ILIKE '%email%' THEN
+    RAISE EXCEPTION 'Recommendation output schema must not expose user identity fields: %', v_fn_sig;
+  END IF;
+
+  SET LOCAL ROLE anon;
+  v_ok := FALSE;
+  BEGIN
+    PERFORM * FROM get_for_you_recommendations(12);
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  RESET ROLE;
+  IF NOT v_ok THEN RAISE EXCEPTION 'anon must fail when calling get_for_you_recommendations'; END IF;
+
+  -- Unauthenticated JWT claim must fail closed
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  SET LOCAL ROLE authenticated;
+  v_ok := FALSE;
+  BEGIN
+    PERFORM * FROM get_for_you_recommendations(12);
+  EXCEPTION WHEN raise_exception THEN
+    v_ok := TRUE;
+  END;
+  RESET ROLE;
+  IF NOT v_ok THEN RAISE EXCEPTION 'missing auth.uid() must be rejected'; END IF;
+
+  -- Seed isolated users and shows
+  INSERT INTO auth.users (id, email) VALUES
+    (v_u1, 'rec_u1@example.com'),
+    (v_u2, 'rec_u2@example.com'),
+    (v_u3, 'rec_u3@example.com');
+
+  INSERT INTO series (id, tmdb_id, slug, title, network, network_group, genre_group, release_years, chart_color, wiki_slug, reddit_query, buzz_score)
+  VALUES
+    (v_s1,       999801, 'rec-s1',     'Rec S1',        'RecNetA', 'RecNetA', 'RecDrama',      '2026', '#111111', 'Rec_S1',     't', 0),
+    (v_s2,       999802, 'rec-s2',     'Rec S2',        'RecNetA', 'RecNetA', 'RecDrama',      '2026', '#111111', 'Rec_S2',     't', 0),
+    (v_s3,       999803, 'rec-s3',     'Rec S3',        'RecNetA', 'RecNetA', 'RecDrama',      '2026', '#111111', 'Rec_S3',     't', 0),
+    (v_s_cf,     999804, 'rec-cf',     'Rec CF',        'RecNetB', 'RecNetB', 'RecComedy',     '2026', '#111111', 'Rec_CF',     't', 0),
+    (v_s_aff,    999805, 'rec-aff',    'Rec Affinity',  'RecNetA', 'RecNetA', 'RecDrama',      '2026', '#111111', 'Rec_Aff',    't', 0),
+    (v_s_traj,   999806, 'rec-traj',   'Rec Trajectory','RecNetC', 'RecNetC', 'RecThriller',   '2026', '#111111', 'Rec_Traj',   't', 0),
+    (v_s_brk,    999807, 'rec-brk',    'Rec Breakout',  'RecNetD', 'RecNetD', 'RecReality',    '2026', '#111111', 'Rec_Brk',    't', 0),
+    (v_s_unrel,  999808, 'rec-unrel',  'Rec Unrelated', 'RecNetB', 'RecNetB', 'RecComedy',     '2026', '#111111', 'Rec_Unrel',  't', 0),
+    (v_s_future, 999809, 'rec-future', 'Rec Future',    'RecNetE', 'RecNetE', 'RecDoc',        '2026', '#111111', 'Rec_Future', 't', 0);
+
+  -- 10 days of telemetry: S1 and S_traj rise linearly together (CORR = 1.0); others stay flat at equal scale
+  INSERT INTO series_daily_telemetry (series_id, recorded_date, wiki_views, reddit_comments, reddit_upvotes, reddit_observed)
+  SELECT v_s1, v_today - d, 1000 + (10 - d) * 200, NULL, NULL, FALSE FROM generate_series(0, 9) d;
+  INSERT INTO series_daily_telemetry (series_id, recorded_date, wiki_views, reddit_comments, reddit_upvotes, reddit_observed)
+  SELECT v_s_traj, v_today - d, 500 + (10 - d) * 100, NULL, NULL, FALSE FROM generate_series(0, 9) d;
+  INSERT INTO series_daily_telemetry (series_id, recorded_date, wiki_views, reddit_comments, reddit_upvotes, reddit_observed)
+  SELECT s.id, v_today - d, 1500, NULL, NULL, FALSE
+  FROM (VALUES (v_s2), (v_s3), (v_s_cf), (v_s_aff), (v_s_brk), (v_s_unrel)) AS s(id),
+       generate_series(0, 9) d;
+
+  INSERT INTO series_breakouts (series_id, detected_date, signal, value, baseline_mean, baseline_std, pct_over_baseline, reason)
+  VALUES (v_s_brk, v_today, 'wiki_views', 25000, 5000, 500, 200.00, 'Wikipedia traffic surge (+200% vs 14-day avg)');
+
+  -- Future-dated breakout & telemetry on S_future (bypassing trigger only for defensive view test)
+  ALTER TABLE series_daily_telemetry DISABLE TRIGGER trg_check_telemetry_recorded_date;
+  INSERT INTO series_daily_telemetry (series_id, recorded_date, wiki_views) VALUES (v_s_future, v_today + 30, 999999);
+  ALTER TABLE series_daily_telemetry ENABLE TRIGGER trg_check_telemetry_recorded_date;
+  INSERT INTO series_breakouts (series_id, detected_date, signal, value, baseline_mean, baseline_std, pct_over_baseline, reason)
+  VALUES (v_s_future, v_today + 30, 'wiki_views', 999999, 100, 10, 9999.00, 'Future breakout');
+
+  -- Peers u2 and u3 both watch S1, S2, S3 and Rec CF; u3 alone also watches Rec Unrelated (single-peer k-anonymity guard)
+  INSERT INTO user_watchlist (user_id, series_id) VALUES
+    (v_u2, v_s1), (v_u2, v_s2), (v_u2, v_s3), (v_u2, v_s_cf),
+    (v_u3, v_s1), (v_u3, v_s2), (v_u3, v_s3), (v_u3, v_s_cf), (v_u3, v_s_unrel);
+
+  -- u1 with 0, 1, and 2 watchlisted shows gets 0 recommendations
+  PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
+  SET LOCAL ROLE authenticated;
+
+  SELECT COUNT(*) INTO v_n FROM get_for_you_recommendations(12);
+  IF v_n <> 0 THEN RESET ROLE; RAISE EXCEPTION '0-show user must get 0 recommendations, got %', v_n; END IF;
+
+  INSERT INTO user_watchlist (user_id, series_id) VALUES (v_u1, v_s1), (v_u1, v_s2);
+  SELECT COUNT(*) INTO v_n FROM get_for_you_recommendations(12);
+  IF v_n <> 0 THEN RESET ROLE; RAISE EXCEPTION '2-show user must get 0 recommendations, got %', v_n; END IF;
+
+  -- Direct cross-user watchlist read remains blocked by RLS
+  SELECT COUNT(*) INTO v_n FROM user_watchlist WHERE user_id = v_u2;
+  IF v_n <> 0 THEN RESET ROLE; RAISE EXCEPTION 'RLS leaked peer watchlist rows to u1'; END IF;
+
+  -- Adding 3rd watchlisted show unlocks personalized recommendations
+  INSERT INTO user_watchlist (user_id, series_id) VALUES (v_u1, v_s3);
+
+  IF EXISTS (
+    SELECT 1 FROM get_for_you_recommendations(12) r WHERE r.series_id IN (v_s1, v_s2, v_s3)
+  ) THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Recommendations must never include already-watchlisted shows';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM get_for_you_recommendations(12) r WHERE r.series_id = v_s_future
+  ) THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Future-dated telemetry/breakouts must not surface inactive future show';
+  END IF;
+
+  SELECT * INTO v_rec FROM get_for_you_recommendations(12) WHERE series_id = v_s_cf;
+  IF NOT FOUND OR v_rec.collaborative_score <= 0 OR v_rec.reason_type <> 'collaborative'
+     OR v_rec.similar_to_series_id NOT IN (v_s1, v_s2, v_s3) THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Collaborative filtering signal wrong for Rec CF: %', v_rec;
+  END IF;
+  v_cf_total := v_rec.total_score;
+
+  SELECT total_score INTO v_unrel_total FROM get_for_you_recommendations(12) WHERE series_id = v_s_unrel;
+  IF v_unrel_total IS NOT NULL OR v_cf_total <= 0 THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Unrelated single-peer show must not surface without k>=2 overlap or matching signal (got %)', v_unrel_total;
+  END IF;
+
+  SELECT * INTO v_rec FROM get_for_you_recommendations(12) WHERE series_id = v_s_aff;
+  IF NOT FOUND OR v_rec.affinity_score <> 1.0000 OR v_rec.matched_genre <> 'RecDrama' OR v_rec.matched_network <> 'RecNetA' THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Genre/network affinity signal wrong for Rec Affinity: %', v_rec;
+  END IF;
+
+  SELECT * INTO v_rec FROM get_for_you_recommendations(12) WHERE series_id = v_s_traj;
+  IF NOT FOUND OR v_rec.trajectory_score <= 0.75 THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Trajectory correlation signal wrong for Rec Trajectory: %', v_rec;
+  END IF;
+
+  SELECT * INTO v_rec FROM get_for_you_recommendations(12) WHERE series_id = v_s_brk;
+  IF NOT FOUND OR v_rec.breakout_score < 0.5 THEN
+    RESET ROLE;
+    RAISE EXCEPTION 'Breakout signal wrong for Rec Breakout: %', v_rec;
+  END IF;
+
+  RESET ROLE;
+  RAISE NOTICE '✓ For You recommendations & privacy boundaries verified.';
+END $$;
+
+-- 16. Public REST API keys: hashing at rest, column privileges, RLS, and verification RPC (#200)
+DO $$
+DECLARE
+  v_u1 UUID := gen_random_uuid();
+  v_u2 UUID := gen_random_uuid();
+  v_ok BOOLEAN;
+  v_n INT;
+  v_created JSONB;
+  v_raw_key TEXT;
+  v_key_id UUID;
+  v_stored_hash TEXT;
+  v_verify JSONB;
+  v_revoked BOOLEAN;
+BEGIN
+  RAISE NOTICE 'Testing public REST API keys...';
+
+  INSERT INTO auth.users (id, email) VALUES
+    (v_u1, 'api_dev_1@example.com'),
+    (v_u2, 'api_dev_2@example.com')
+  ON CONFLICT (id) DO NOTHING;
+
+  -- Table & column privileges
+  IF has_table_privilege('anon', 'public.api_keys', 'SELECT')
+     OR has_table_privilege('anon', 'public.api_keys', 'INSERT')
+     OR has_table_privilege('anon', 'public.api_keys', 'UPDATE')
+     OR has_table_privilege('anon', 'public.api_keys', 'DELETE') THEN
+    RAISE EXCEPTION 'anon must have zero table privileges on api_keys';
+  END IF;
+
+  IF has_table_privilege('authenticated', 'public.api_keys', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.api_keys', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.api_keys', 'DELETE')
+     OR has_column_privilege('authenticated', 'public.api_keys', 'key_hash', 'SELECT')
+     OR NOT has_column_privilege('authenticated', 'public.api_keys', 'key_prefix', 'SELECT') THEN
+    RAISE EXCEPTION 'authenticated privileges on api_keys must allow safe column SELECT only';
+  END IF;
+
+  IF has_function_privilege('anon', 'public.create_api_key(text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.revoke_api_key(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon must not execute key management RPCs';
+  END IF;
+
+  -- Direct read of key_hash (or SELECT *) as authenticated must fail
+  PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
+  SET LOCAL ROLE authenticated;
+  v_ok := FALSE;
+  BEGIN
+    EXECUTE 'SELECT key_hash FROM public.api_keys LIMIT 1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'authenticated must not read key_hash'; END IF;
+  v_ok := FALSE;
+  BEGIN
+    EXECUTE 'SELECT * FROM public.api_keys LIMIT 1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'authenticated must not SELECT * on api_keys'; END IF;
+
+  -- Name validation
+  FOR v_n IN 1..3 LOOP
+    v_ok := FALSE;
+    BEGIN
+      IF v_n = 1 THEN PERFORM public.create_api_key('   ');
+      ELSIF v_n = 2 THEN PERFORM public.create_api_key(repeat('a', 65));
+      ELSE PERFORM public.create_api_key('bad' || chr(10) || 'name');
+      END IF;
+    EXCEPTION WHEN raise_exception THEN
+      v_ok := TRUE;
+    END;
+    IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'invalid api key name accepted (case %)', v_n; END IF;
+  END LOOP;
+
+  -- Create key and verify hashed storage
+  v_created := public.create_api_key('  Research CLI  ');
+  v_raw_key := v_created->>'key';
+  v_key_id := (v_created->>'id')::UUID;
+  IF (v_created->>'name') <> 'Research CLI'
+     OR v_raw_key !~ '^tva_live_[A-Za-z0-9_-]{43}$'
+     OR (v_created->>'key_prefix') <> left(v_raw_key, 15)
+     OR (v_created->>'rate_limit_rpm')::BIGINT <> 60 THEN
+    RESET ROLE; RAISE EXCEPTION 'create_api_key returned unexpected payload: %', v_created;
+  END IF;
+
+  -- Safe column SELECT shows only own key
+  SELECT COUNT(*) INTO v_n FROM public.api_keys WHERE id = v_key_id;
+  IF v_n <> 1 THEN RESET ROLE; RAISE EXCEPTION 'owner must see own api key metadata'; END IF;
+
+  -- Enforce max 5 active keys per user
+  PERFORM public.create_api_key('Key 2');
+  PERFORM public.create_api_key('Key 3');
+  PERFORM public.create_api_key('Key 4');
+  PERFORM public.create_api_key('Key 5');
+  v_ok := FALSE;
+  BEGIN
+    PERFORM public.create_api_key('Key 6');
+  EXCEPTION WHEN raise_exception THEN
+    v_ok := TRUE;
+  END;
+  IF NOT v_ok THEN RESET ROLE; RAISE EXCEPTION 'active API key cap (5) did not trigger'; END IF;
+
+  -- Other user cannot see or revoke user 1's key
+  PERFORM set_config('request.jwt.claim.sub', v_u2::text, true);
+  SELECT COUNT(*) INTO v_n FROM public.api_keys WHERE id = v_key_id;
+  IF v_n <> 0 THEN RESET ROLE; RAISE EXCEPTION 'RLS leaked api key metadata to another user'; END IF;
+  v_revoked := public.revoke_api_key(v_key_id);
+  IF v_revoked THEN RESET ROLE; RAISE EXCEPTION 'other user must not revoke another user''s api key'; END IF;
+  RESET ROLE;
+
+  -- Stored hash matches SHA-256 of raw key and never equals raw key
+  SELECT key_hash INTO v_stored_hash FROM public.api_keys WHERE id = v_key_id;
+  IF v_stored_hash = v_raw_key
+     OR v_stored_hash <> encode(sha256(convert_to(v_raw_key, 'UTF8')), 'hex') THEN
+    RAISE EXCEPTION 'api key was not stored as expected SHA-256 hex digest';
+  END IF;
+
+  -- Verify active key as anon without leaking user_id or key_hash
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  SET LOCAL ROLE anon;
+  v_verify := public.verify_api_key(v_stored_hash);
+  IF (v_verify->>'valid')::BOOLEAN IS DISTINCT FROM TRUE
+     OR (v_verify->>'key_id')::UUID <> v_key_id
+     OR (v_verify->>'rate_limit_rpm')::BIGINT <> 60
+     OR v_verify ? 'user_id'
+     OR v_verify ? 'key_hash' THEN
+    RESET ROLE; RAISE EXCEPTION 'verify_api_key returned invalid or leaky payload: %', v_verify;
+  END IF;
+  IF (public.verify_api_key('not-a-sha256')->>'valid')::BOOLEAN IS DISTINCT FROM FALSE THEN
+    RESET ROLE; RAISE EXCEPTION 'verify_api_key must reject malformed hashes';
+  END IF;
+  RESET ROLE;
+
+  IF (SELECT last_used_at FROM public.api_keys WHERE id = v_key_id) IS NULL THEN
+    RAISE EXCEPTION 'verify_api_key did not record last_used_at';
+  END IF;
+
+  -- Owner revokes key, freeing a slot and failing subsequent verification
+  PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
+  SET LOCAL ROLE authenticated;
+  v_revoked := public.revoke_api_key(v_key_id);
+  IF NOT v_revoked THEN RESET ROLE; RAISE EXCEPTION 'owner could not revoke own api key'; END IF;
+  PERFORM public.create_api_key('Replacement Key');
+  RESET ROLE;
+
+  SET LOCAL ROLE anon;
+  v_verify := public.verify_api_key(v_stored_hash);
+  RESET ROLE;
+  IF (v_verify->>'valid')::BOOLEAN IS DISTINCT FROM FALSE THEN
+    RAISE EXCEPTION 'revoked api key must fail verification';
+  END IF;
+
+  RAISE NOTICE '✓ Public REST API keys verified (hashing, RLS, privileges, cap, revocation).';
+END $$;
+
 ROLLBACK;
 
 \echo '===================================='

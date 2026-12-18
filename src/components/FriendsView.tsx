@@ -94,18 +94,22 @@ export function FriendsView({ onOpenAuth }: FriendsViewProps) {
   };
 
   if (!isSupabaseConfigured) {
-    return <p role="alert" className="text-sm text-stone-600">Friends need a live database connection.</p>;
+    return (
+      <main className="w-full max-w-4xl">
+        <p role="alert" className="text-sm text-stone-600">Friends need a live database connection.</p>
+      </main>
+    );
   }
 
   if (!user) {
     return (
-      <div className="space-y-2">
+      <main className="w-full max-w-4xl space-y-2">
         <h1 className="font-serif text-3xl text-arena-charcoal">Friends</h1>
         <p className="text-sm text-stone-600">
           <button type="button" onClick={onOpenAuth} className="font-semibold text-arena-terracotta underline">Sign in</button>{' '}
           to follow players and compare daily scores and streaks.
         </p>
-      </div>
+      </main>
     );
   }
 
@@ -126,7 +130,7 @@ export function FriendsView({ onOpenAuth }: FriendsViewProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <main className="w-full max-w-4xl space-y-6">
       <header>
         <h1 className="font-serif text-3xl text-arena-charcoal">Friends</h1>
         <p className="mt-1 text-sm text-stone-600">Follow players to see how your daily scores and streaks stack up.</p>
@@ -279,7 +283,7 @@ export function FriendsView({ onOpenAuth }: FriendsViewProps) {
           <option value="followers">Followers only: approved followers can see my stats</option>
         </select>
       </section>
-    </div>
+    </main>
   );
 }
 

@@ -58,6 +58,9 @@ async function main() {
         reddit_contribution: Number(contrib.reddit_contribution),
         telemetry_days: Number(contrib.telemetry_days),
         reddit_observed_days: Number(contrib.reddit_observed_days),
+        ...(contrib.wiki_observed_days !== undefined ? { wiki_observed_days: Number(contrib.wiki_observed_days) } : {}),
+        ...(contrib.last_wiki_date !== undefined ? { last_wiki_date: contrib.last_wiki_date || null } : {}),
+        ...(contrib.last_reddit_date !== undefined ? { last_reddit_date: contrib.last_reddit_date || null } : {}),
       });
     }
 

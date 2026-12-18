@@ -2,9 +2,11 @@
   "version": 1,
   "include": [
     "/show/*",
+    "/articles/*",
     "/daily/*",
     "/arena/*/*",
-    "/og/*/*"
+    "/og/*/*",
+    "/v1/*"
   ],
   "exclude": [
     "/assets/*"
