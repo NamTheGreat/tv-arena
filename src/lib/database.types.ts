@@ -713,6 +713,23 @@ export type Database = {
         }
         Returns: Database['public']['Tables']['mover_predictions']['Row']
       }
+      get_for_you_recommendations: {
+        Args: {
+          p_limit?: number
+        }
+        Returns: {
+          series_id: string
+          total_score: number
+          collaborative_score: number
+          affinity_score: number
+          trajectory_score: number
+          breakout_score: number
+          matched_genre: string | null
+          matched_network: string | null
+          reason_type: string
+          similar_to_series_id: string | null
+        }[]
+      }
       create_api_key: {
         Args: {
           p_name: string

@@ -72,6 +72,8 @@ export async function mockSupabase(page: Page, dailyDeckLength = shows.length) {
         score: 7,
         correctness: [true, true, false, true, true, true, false, true, true, false],
       };
+    } else if (path.endsWith('/rpc/get_for_you_recommendations')) {
+      body = [];
     }
 
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });

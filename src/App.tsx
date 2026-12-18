@@ -63,11 +63,14 @@ const InsightsView = React.lazy(() =>
 const DailyHistoryView = React.lazy(() =>
   import('./components/DailyHistoryView').then((m) => ({ default: m.DailyHistoryView }))
 );
+const ForYouView = React.lazy(() =>
+  import('./components/ForYouView').then((m) => ({ default: m.ForYouView }))
+);
 const DeveloperPortalView = React.lazy(() =>
   import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
 );
 
-type TabKey = 'leaderboard' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'developers';
+type TabKey = 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'developers';
 
 function isDevelopersPath(pathname: string): boolean {
   return (
@@ -417,6 +420,7 @@ export default function App() {
 
   // Determine active tab from URL pathname
   const activeTab: TabKey = useMemo(() => {
+    if (location.pathname.startsWith('/for-you')) return 'for-you';
     if (location.pathname.startsWith('/arena')) return 'arena';
     if (location.pathname.startsWith('/charts')) return 'charts';
     if (location.pathname.startsWith('/guess')) return 'guess';
@@ -691,6 +695,7 @@ export default function App() {
 
   const navItems = [
     { label: 'Leaderboard', tabKey: 'leaderboard' as TabKey, path: '/' },
+    { label: 'For You', tabKey: 'for-you' as TabKey, path: '/for-you' },
     { label: 'Contenders', tabKey: 'arena' as TabKey, path: '/arena' },
     { label: 'Charts', tabKey: 'charts' as TabKey, path: '/charts' },
     { label: 'Guess', tabKey: 'guess' as TabKey, path: '/guess' },
@@ -773,6 +778,20 @@ export default function App() {
       <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
           <Route path="/" element={<LeaderboardRouteWrapper {...leaderboardProps} />} />
+          <Route
+            path="/for-you"
+            element={
+              <ForYouView
+                seriesList={seriesList}
+                watchlistIds={watchlist.seriesIds}
+                pendingWatchlistIds={watchlist.pendingSeriesIds}
+                watchlistLoading={watchlist.isLoading}
+                watchlistError={watchlist.error}
+                onToggleWatchlist={user ? watchlist.toggle : () => setIsAuthModalOpen(true)}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
+              />
+            }
+          />
           <Route
             path="/watchlist"
             element={user
