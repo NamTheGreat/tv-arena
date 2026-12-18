@@ -1590,10 +1590,10 @@ BEGIN
   INSERT INTO series_breakouts (series_id, detected_date, signal, value, baseline_mean, baseline_std, pct_over_baseline, reason)
   VALUES (v_s_future, v_today + 30, 'wiki_views', 999999, 100, 10, 9999.00, 'Future breakout');
 
-  -- Peers u2 and u3 both watch S1, S2, S3 and Rec CF
+  -- Peers u2 and u3 both watch S1, S2, S3 and Rec CF; u3 alone also watches Rec Unrelated (single-peer k-anonymity guard)
   INSERT INTO user_watchlist (user_id, series_id) VALUES
     (v_u2, v_s1), (v_u2, v_s2), (v_u2, v_s3), (v_u2, v_s_cf),
-    (v_u3, v_s1), (v_u3, v_s2), (v_u3, v_s3), (v_u3, v_s_cf);
+    (v_u3, v_s1), (v_u3, v_s2), (v_u3, v_s3), (v_u3, v_s_cf), (v_u3, v_s_unrel);
 
   -- u1 with 0, 1, and 2 watchlisted shows gets 0 recommendations
   PERFORM set_config('request.jwt.claim.sub', v_u1::text, true);
@@ -1636,9 +1636,9 @@ BEGIN
   v_cf_total := v_rec.total_score;
 
   SELECT total_score INTO v_unrel_total FROM get_for_you_recommendations(12) WHERE series_id = v_s_unrel;
-  IF v_cf_total <= COALESCE(v_unrel_total, 0) THEN
+  IF v_unrel_total IS NOT NULL OR v_cf_total <= 0 THEN
     RESET ROLE;
-    RAISE EXCEPTION 'Co-watchlisted Rec CF (%) must outrank unrelated peer show (%)', v_cf_total, v_unrel_total;
+    RAISE EXCEPTION 'Unrelated single-peer show must not surface without k>=2 overlap or matching signal (got %)', v_unrel_total;
   END IF;
 
   SELECT * INTO v_rec FROM get_for_you_recommendations(12) WHERE series_id = v_s_aff;

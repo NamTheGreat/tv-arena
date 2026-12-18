@@ -72,6 +72,10 @@ export interface UnlockProgress {
   remaining: number;
 }
 
+export function getSeriesScore(series: Pick<SeriesItem, 'current_7d_score' | 'buzz_score'>): number {
+  return Number(series.current_7d_score ?? series.buzz_score ?? 0);
+}
+
 export function getForYouUnlockProgress(watchlistCount: number): UnlockProgress {
   const current = Math.max(0, Math.floor(watchlistCount));
   const remaining = Math.max(0, MIN_WATCHLIST_FOR_RECOMMENDATIONS - current);
@@ -113,7 +117,7 @@ export function computeTasteProfile(seriesList: SeriesItem[], watchlistIds: stri
     if (show.network_group && show.network_group !== 'Other') {
       networkCounts.set(show.network_group, (networkCounts.get(show.network_group) ?? 0) + 1);
     }
-    const score = Number(show.current_7d_score ?? show.buzz_score ?? 0);
+    const score = getSeriesScore(show);
     if (score > 0) {
       logSum += Math.log1p(score);
       positiveCount += 1;
@@ -258,7 +262,7 @@ export function rankRecommendations({
   for (const candidate of seriesList) {
     if (watchSet.has(candidate.id)) continue;
 
-    const score7d = Number(candidate.current_7d_score ?? candidate.buzz_score ?? 0);
+    const score7d = getSeriesScore(candidate);
     const cfInfo = cooccurrenceScores?.get(candidate.id);
     const rawCf = Math.max(0, cfInfo?.rawScore ?? 0);
     const collabScore = rawCf > 0 ? rawCf / (rawCf + 0.75) : 0;
@@ -289,16 +293,17 @@ export function rankRecommendations({
     const trajectoryScore =
       bestCorr !== null
         ? 0.75 * bestCorr + 0.25 * scaleSim
-        : score7d > 0 && profile.avgLogScore > 0
-          ? 0.5 * scaleSim
-          : 0;
+        : 0;
 
     const deltaPct = candidate.delta_pct !== null && candidate.delta_pct !== undefined ? Number(candidate.delta_pct) : null;
-    const breakoutScore = candidate.is_breakout
+    const hasBreakout = Boolean(candidate.is_breakout);
+    const breakoutScore = hasBreakout
       ? 0.65
       : deltaPct !== null && deltaPct > 0
         ? 0.4 * Math.min(1, deltaPct / 100)
         : 0;
+
+    if (collabScore <= 0 && affinityScore <= 0 && trajectoryScore <= 0 && !hasBreakout) continue;
 
     const totalScore = round4(
       RECOMMENDATION_WEIGHTS.collaborative * collabScore +
@@ -319,11 +324,11 @@ export function rankRecommendations({
       reasonType = 'collaborative';
     } else if (bestTrajAnchor && weightedTraj >= Math.max(weightedAff, weightedBrk)) {
       reasonType = 'trajectory';
-    } else if (breakoutScore >= 0.5 && weightedBrk >= weightedAff) {
+    } else if (hasBreakout && weightedBrk >= weightedAff) {
       reasonType = 'breakout';
     } else if (affinityScore > 0) {
       reasonType = 'affinity';
-    } else if (breakoutScore > 0) {
+    } else if (hasBreakout) {
       reasonType = 'breakout';
     }
 
@@ -385,8 +390,7 @@ export function rankRecommendations({
         b.totalScore - a.totalScore ||
         b.collaborativeScore - a.collaborativeScore ||
         b.affinityScore - a.affinityScore ||
-        Number(b.series.current_7d_score ?? b.series.buzz_score ?? 0) -
-          Number(a.series.current_7d_score ?? a.series.buzz_score ?? 0) ||
+        getSeriesScore(b.series) - getSeriesScore(a.series) ||
         a.series.title.localeCompare(b.series.title),
     )
     .slice(0, Math.max(1, limit));
@@ -441,7 +445,7 @@ export function buildWatchedShowUpdates(
 
   for (const show of seriesList) {
     if (!watchSet.has(show.id)) continue;
-    const buzzScore = Number(show.current_7d_score ?? show.buzz_score ?? 0);
+    const buzzScore = getSeriesScore(show);
     const deltaPct =
       show.delta_pct !== null && show.delta_pct !== undefined ? Number(show.delta_pct) : null;
     const trend: WatchedShowUpdate['trend'] =

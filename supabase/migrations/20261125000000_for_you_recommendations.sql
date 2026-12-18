@@ -112,6 +112,7 @@ BEGIN
     JOIN public.user_watchlist pw ON pw.user_id = ps.user_id
     WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = pw.series_id)
     GROUP BY pw.series_id
+    HAVING COUNT(DISTINCT ps.user_id) >= 2
   ),
   cf_top_anchor AS (
     SELECT DISTINCT ON (pw.series_id)
@@ -119,9 +120,9 @@ BEGIN
       mw_shared.series_id AS anchor_series_id
     FROM peer_sizes ps
     JOIN public.user_watchlist pw ON pw.user_id = ps.user_id
+    JOIN cf_candidates cfc ON cfc.series_id = pw.series_id
     JOIN public.user_watchlist pw_shared ON pw_shared.user_id = ps.user_id
     JOIN my_watchlist mw_shared ON mw_shared.series_id = pw_shared.series_id
-    WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = pw.series_id)
     GROUP BY pw.series_id, mw_shared.series_id
     ORDER BY pw.series_id, SUM(ps.similarity) DESC, mw_shared.series_id ASC
   ),
@@ -206,13 +207,10 @@ BEGIN
                 1.0 - LEAST(1.0, ABS(LN(1.0 + sl.current_7d_score) - mas.avg_log_score) / GREATEST(mas.avg_log_score, 1.0))
               ELSE 0.0 END
             )
-          WHEN sl.current_7d_score > 0 AND mas.avg_log_score > 0 THEN
-            0.50 * (
-              1.0 - LEAST(1.0, ABS(LN(1.0 + sl.current_7d_score) - mas.avg_log_score) / GREATEST(mas.avg_log_score, 1.0))
-            )
           ELSE 0.0
         END
       )::NUMERIC AS traj_s,
+      (rb.max_pct_over IS NOT NULL) AS has_breakout,
       LEAST(
         1.0,
         CASE
@@ -236,39 +234,45 @@ BEGIN
     LEFT JOIN recent_breakouts rb ON rb.series_id = sl.id
     LEFT JOIN affinity_anchor aa ON aa.series_id = sl.id
     WHERE NOT EXISTS (SELECT 1 FROM my_watchlist mw WHERE mw.series_id = sl.id)
+  ),
+  classified AS (
+    SELECT
+      s.*,
+      CASE
+        WHEN (0.40 * s.collab_s) >= GREATEST(0.25 * s.aff_s, 0.20 * s.traj_s, 0.15 * s.brk_s) AND s.collab_s > 0 THEN 'collaborative'
+        WHEN (0.20 * s.traj_s) >= GREATEST(0.25 * s.aff_s, 0.15 * s.brk_s) AND s.traj_s > 0 AND s.traj_anchor_id IS NOT NULL THEN 'trajectory'
+        WHEN (0.15 * s.brk_s) >= (0.25 * s.aff_s) AND s.has_breakout THEN 'breakout'
+        WHEN s.aff_s > 0 THEN 'affinity'
+        WHEN s.has_breakout THEN 'breakout'
+        ELSE 'trajectory'
+      END AS computed_reason_type
+    FROM scored s
+    WHERE (s.current_7d_score > 0 OR s.collab_s > 0)
+      AND (s.collab_s > 0 OR s.aff_s > 0 OR s.traj_s > 0 OR s.has_breakout)
   )
   SELECT
-    s.series_id,
-    ROUND((0.40 * s.collab_s + 0.25 * s.aff_s + 0.20 * s.traj_s + 0.15 * s.brk_s)::NUMERIC, 4) AS total_score,
-    ROUND(s.collab_s, 4) AS collaborative_score,
-    ROUND(s.aff_s, 4) AS affinity_score,
-    ROUND(s.traj_s, 4) AS trajectory_score,
-    ROUND(s.brk_s, 4) AS breakout_score,
-    s.matched_genre,
-    s.matched_network,
-    CASE
-      WHEN (0.40 * s.collab_s) >= GREATEST(0.25 * s.aff_s, 0.20 * s.traj_s, 0.15 * s.brk_s) AND s.collab_s > 0 THEN 'collaborative'
-      WHEN (0.20 * s.traj_s) >= GREATEST(0.25 * s.aff_s, 0.15 * s.brk_s) AND s.traj_s > 0 AND s.traj_anchor_id IS NOT NULL THEN 'trajectory'
-      WHEN (0.15 * s.brk_s) >= (0.25 * s.aff_s) AND s.brk_s >= 0.5 THEN 'breakout'
-      WHEN s.aff_s > 0 THEN 'affinity'
-      WHEN s.brk_s > 0 THEN 'breakout'
-      ELSE 'trajectory'
-    END AS reason_type,
-    CASE
-      WHEN (0.40 * s.collab_s) >= GREATEST(0.25 * s.aff_s, 0.20 * s.traj_s, 0.15 * s.brk_s) AND s.collab_s > 0 THEN s.cf_anchor_id
-      WHEN (0.20 * s.traj_s) >= GREATEST(0.25 * s.aff_s, 0.15 * s.brk_s) AND s.traj_s > 0 AND s.traj_anchor_id IS NOT NULL THEN s.traj_anchor_id
-      ELSE s.aff_anchor_id
+    c.series_id,
+    ROUND((0.40 * c.collab_s + 0.25 * c.aff_s + 0.20 * c.traj_s + 0.15 * c.brk_s)::NUMERIC, 4) AS total_score,
+    ROUND(c.collab_s, 4) AS collaborative_score,
+    ROUND(c.aff_s, 4) AS affinity_score,
+    ROUND(c.traj_s, 4) AS trajectory_score,
+    ROUND(c.brk_s, 4) AS breakout_score,
+    c.matched_genre,
+    c.matched_network,
+    c.computed_reason_type AS reason_type,
+    CASE c.computed_reason_type
+      WHEN 'collaborative' THEN c.cf_anchor_id
+      WHEN 'trajectory' THEN c.traj_anchor_id
+      ELSE c.aff_anchor_id
     END AS similar_to_series_id
-  FROM scored s
-  WHERE (s.current_7d_score > 0 OR s.collab_s > 0)
-    AND (s.collab_s > 0 OR s.aff_s > 0 OR s.traj_s > 0 OR s.brk_s > 0)
+  FROM classified c
   ORDER BY
-    (0.40 * s.collab_s + 0.25 * s.aff_s + 0.20 * s.traj_s + 0.15 * s.brk_s) DESC,
-    s.collab_s DESC,
-    s.aff_s DESC,
-    s.current_7d_score DESC,
-    s.title ASC,
-    s.series_id ASC
+    (0.40 * c.collab_s + 0.25 * c.aff_s + 0.20 * c.traj_s + 0.15 * c.brk_s) DESC,
+    c.collab_s DESC,
+    c.aff_s DESC,
+    c.current_7d_score DESC,
+    c.title ASC,
+    c.series_id ASC
   LIMIT v_limit;
 END;
 $$;

@@ -189,11 +189,12 @@ describe('recommendation engine helpers', () => {
     expect(ids).not.toContain('w3');
 
     const cfRec = ranked.find((r) => r.series.id === 'c-cf')!;
-    const unrelRec = ranked.find((r) => r.series.id === 'c-unrel')!;
+    const unrelRec = ranked.find((r) => r.series.id === 'c-unrel');
+    expect(unrelRec).toBeUndefined();
     expect(cfRec.collaborativeScore).toBeGreaterThan(0);
     expect(cfRec.reasonType).toBe('collaborative');
     expect(cfRec.reasonLabel).toBe('Fans of Severance also track this');
-    expect(cfRec.totalScore).toBeGreaterThan(unrelRec.totalScore);
+    expect(cfRec.totalScore).toBeGreaterThan(0);
 
     const affRec = ranked.find((r) => r.series.id === 'c-aff')!;
     expect(affRec.affinityScore).toBe(1);
@@ -206,13 +207,16 @@ describe('recommendation engine helpers', () => {
       makeShow({ id: 'o1', title: 'Other 1', network: 'Local', network_group: 'Other', genre_group: 'Drama' }),
       makeShow({ id: 'o2', title: 'Other 2', network: 'Local', network_group: 'Other', genre_group: 'Drama' }),
       makeShow({ id: 'o3', title: 'Other 3', network: 'Local', network_group: 'Other', genre_group: 'Drama' }),
-      makeShow({ id: 'o4', title: 'Other Candidate', network: 'Local', network_group: 'Other', genre_group: 'Comedy' }),
+      makeShow({ id: 'o4', title: 'Other Match', network: 'Local', network_group: 'Other', genre_group: 'Drama' }),
+      makeShow({ id: 'o5', title: 'Other Unrelated', network: 'Local', network_group: 'Other', genre_group: 'Comedy' }),
     ];
 
     const profile = computeTasteProfile(otherShows, ['o1', 'o2', 'o3']);
     expect(profile.topNetworks).toEqual([]);
     const ranked = rankRecommendations({ seriesList: otherShows, watchlistIds: ['o1', 'o2', 'o3'] });
-    expect(ranked[0].affinityScore).toBe(0);
+    expect(ranked.map((r) => r.series.id)).toEqual(['o4']);
+    expect(ranked[0].affinityScore).toBeCloseTo(0.7, 4);
+    expect(ranked[0].matchedNetwork).toBeNull();
   });
 
   it('computes trajectory correlation over >= 7 overlapping days and clamps negative values', () => {
@@ -355,6 +359,32 @@ describe('ForYouView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(onOpenAuth).toHaveBeenCalled();
+  });
+
+  it('renders 0-starred signed-in empty onboarding state', () => {
+    mocks.user = { id: 'user-1', email: 'fan@example.com' };
+    render(
+      <MemoryRouter>
+        <ForYouView
+          seriesList={catalog}
+          watchlistIds={[]}
+          pendingWatchlistIds={[]}
+          watchlistLoading={false}
+          watchlistError={null}
+          onToggleWatchlist={vi.fn()}
+          onOpenAuth={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('0 of 3 starred')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Star at least 3 shows to unlock personalized recommendations, watched show updates, and breakout alerts.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it('shows progress and quick-star actions when signed-in user has fewer than 3 shows', () => {
