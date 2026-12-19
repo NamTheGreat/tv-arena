@@ -412,7 +412,7 @@ describe('Core components headless tests', () => {
         />
       );
 
-      const exportBtn = screen.getByRole('button', { name: /export leaderboard to csv/i });
+      const exportBtn = screen.getByRole('button', { name: /export csv/i });
       expect(exportBtn).toBeInTheDocument();
       fireEvent.click(exportBtn);
       expect(clickSpy).toHaveBeenCalled();
