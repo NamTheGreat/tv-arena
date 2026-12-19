@@ -10,23 +10,56 @@ export function resolveShowByRef(ref: string, seriesList: SeriesItem[]): SeriesI
   );
 }
 
+const articleDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+const linkedShowIndexCache = new WeakMap<
+  SeriesItem[],
+  { bySlug: Map<string, SeriesItem>; byId: Map<string, SeriesItem> }
+>();
+
+function getLinkedShowIndex(seriesList: SeriesItem[]) {
+  let cached = linkedShowIndexCache.get(seriesList);
+  if (!cached) {
+    const bySlug = new Map<string, SeriesItem>();
+    const byId = new Map<string, SeriesItem>();
+    for (let i = 0; i < seriesList.length; i++) {
+      const s = seriesList[i];
+      bySlug.set(s.slug.toLowerCase(), s);
+      byId.set(s.id.toLowerCase(), s);
+    }
+    cached = { bySlug, byId };
+    linkedShowIndexCache.set(seriesList, cached);
+  }
+  return cached;
+}
+
 export function resolveLinkedShows(
   article: Pick<EditorialArticleMeta, 'shows' | 'showIds'>,
   seriesList: SeriesItem[]
 ): SeriesItem[] {
+  if ((article.shows.length === 0 && article.showIds.length === 0) || seriesList.length === 0) {
+    return [];
+  }
+  const { bySlug, byId } = getLinkedShowIndex(seriesList);
+
   const seen = new Set<string>();
   const resolved: SeriesItem[] = [];
 
-  for (const slug of article.shows) {
-    const match = seriesList.find((s) => s.slug.toLowerCase() === slug.toLowerCase());
+  for (let i = 0; i < article.shows.length; i++) {
+    const match = bySlug.get(article.shows[i].toLowerCase());
     if (match && !seen.has(match.id)) {
       seen.add(match.id);
       resolved.push(match);
     }
   }
 
-  for (const id of article.showIds) {
-    const match = seriesList.find((s) => s.id.toLowerCase() === id.toLowerCase());
+  for (let i = 0; i < article.showIds.length; i++) {
+    const match = byId.get(article.showIds[i].toLowerCase());
     if (match && !seen.has(match.id)) {
       seen.add(match.id);
       resolved.push(match);
@@ -51,10 +84,5 @@ export function articleMatchesShow(
 export function formatArticleDate(isoDate: string): string {
   const date = new Date(`${isoDate}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) return isoDate;
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
+  return articleDateFormatter.format(date);
 }
