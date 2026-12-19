@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getMovers, getNextMoverWeekStart } from '../lib/movers';
 import { SeriesItem, supabase } from '../lib/supabase';
@@ -96,6 +96,14 @@ function PredictionSection({ seriesList }: { seriesList: SeriesItem[] }) {
     }
   };
 
+  const eligibleShows = useMemo(
+    () =>
+      seriesList
+        .filter((s) => (s.current_7d_score ?? 0) > 0 || (s.previous_7d_score ?? 0) > 0)
+        .sort((a, b) => a.title.localeCompare(b.title)),
+    [seriesList],
+  );
+
   const predictedShow = existingPrediction
     ? seriesList.find((s) => s.id === existingPrediction.series_id)
     : null;
@@ -137,12 +145,9 @@ function PredictionSection({ seriesList }: { seriesList: SeriesItem[] }) {
             className="flex-1 min-w-[200px] rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-arena-charcoal focus:border-arena-terracotta focus:outline-none"
           >
             <option value="">Choose a show...</option>
-            {seriesList
-              .filter((s) => (s.current_7d_score ?? 0) > 0 || (s.previous_7d_score ?? 0) > 0)
-              .sort((a, b) => a.title.localeCompare(b.title))
-              .map((s) => (
-                <option key={s.id} value={s.id}>{s.title} ({s.network})</option>
-              ))}
+            {eligibleShows.map((s) => (
+              <option key={s.id} value={s.id}>{s.title} ({s.network})</option>
+            ))}
           </select>
           <button
             type="submit"
@@ -166,7 +171,7 @@ export function MoversView({ seriesList }: { seriesList: SeriesItem[] }) {
     document.title = 'TV Arena — Top Movers';
   }, []);
 
-  const { risers, fallers, breakouts } = getMovers(seriesList);
+  const { risers, fallers, breakouts } = useMemo(() => getMovers(seriesList), [seriesList]);
 
   return (
     <main className="w-full max-w-4xl rounded-3xl border border-stone-200 bg-white/90 p-5 shadow-card sm:p-8">

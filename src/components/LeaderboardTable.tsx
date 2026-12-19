@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { SeriesItem } from '../lib/supabase';
 import { generateLeaderboardCsv, downloadCsv } from '../lib/csvExport';
@@ -27,7 +27,7 @@ interface LeaderboardTableProps {
   watchlistError?: string | null;
 }
 
-export function LeaderboardTable({
+export const LeaderboardTable = React.memo(function LeaderboardTable({
   rankedShows,
   searchTerm,
   sortBy,
@@ -50,7 +50,9 @@ export function LeaderboardTable({
   watchlistLoading = false,
   watchlistError = null,
 }: LeaderboardTableProps) {
-  const visibleShows = rankedShows.slice(0, displayCount);
+  const visibleShows = useMemo(() => rankedShows.slice(0, displayCount), [rankedShows, displayCount]);
+  const watchlistSet = useMemo(() => new Set(watchlistIds), [watchlistIds]);
+  const pendingSet = useMemo(() => new Set(pendingWatchlistIds), [pendingWatchlistIds]);
 
   const handleExportCsv = () => {
     const csv = generateLeaderboardCsv(rankedShows, sortBy);
@@ -59,7 +61,7 @@ export function LeaderboardTable({
   };
 
   return (
-    <main className="w-full max-w-4xl bg-white/90 backdrop-blur-xl rounded-[28px] sm:rounded-[32px] p-4 sm:p-10 shadow-card border border-[#EFEAE2]/90">
+    <main className="w-full max-w-4xl bg-white rounded-[28px] sm:rounded-[32px] p-4 sm:p-10 shadow-card border border-[#EFEAE2]/90">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-4 sm:pb-6 border-b border-[#F2ECE3]">
         <div className="flex items-center space-x-2 sm:space-x-2.5">
           <span className="inline-block w-2 sm:w-2.5 h-2 sm:h-2.5 rounded-full bg-brand-terracotta" />
@@ -221,23 +223,27 @@ export function LeaderboardTable({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {onToggleWatchlist && (
+                  {onToggleWatchlist && (() => {
+                    const isSaved = watchlistSet.has(show.id);
+                    const isPending = pendingSet.has(show.id);
+                    return (
                     <button
                       type="button"
-                      aria-label={`${watchlistIds.includes(show.id) ? 'Remove' : 'Add'} ${show.title} ${watchlistIds.includes(show.id) ? 'from' : 'to'} watchlist`}
-                      aria-pressed={watchlistIds.includes(show.id)}
-                      disabled={pendingWatchlistIds.includes(show.id)}
+                      aria-label={`${isSaved ? 'Remove' : 'Add'} ${show.title} ${isSaved ? 'from' : 'to'} watchlist`}
+                      aria-pressed={isSaved}
+                      disabled={isPending}
                       onClick={(event) => {
                         event.stopPropagation();
                         onToggleWatchlist(show.id);
                       }}
                       className="rounded-full p-2 text-[#665D53] hover:text-brand-terracotta hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-terracotta disabled:opacity-50"
                     >
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill={watchlistIds.includes(show.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill={isSaved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 2.7 5.47 6.03.88-4.36 4.25 1.03 6.01L12 16.77l-5.4 2.84 1.03-6.01L3.27 9.35l6.03-.88L12 3Z" />
                       </svg>
                     </button>
-                  )}
+                    );
+                  })()}
                   <div className="text-right font-tabular">
                     <div className="font-serif text-base sm:text-xl font-medium text-[#1E1A17]">
                       {show.buzz_score.toLocaleString()}
@@ -277,4 +283,4 @@ export function LeaderboardTable({
       </div>
     </main>
   );
-}
+});

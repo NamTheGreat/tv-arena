@@ -295,31 +295,38 @@ export function TriviaGame({
   // Filtered deck for endless mode
   const endlessDeck = useEndlessGame(seriesList, deckFilter);
 
-  // Daily deck resolved from daily_challenges table
+  // Daily deck resolved from daily_challenges table via O(N + D) Map lookup
   const dailyDeckShows = useMemo(() => {
     if (!dailyDeckIds || dailyDeckIds.length < 2) return [];
-    return dailyDeckIds
-      .map((id) => {
-        const show = seriesList.find((s) => s.id === id);
-        if (!show) return null;
-        if (dailyDeckScores && typeof dailyDeckScores[id] === 'number') {
-          const frozen = dailyDeckScores[id];
-          return {
-            ...show,
-            buzz_score: frozen,
-            current_7d_score: frozen,
-          };
-        }
-        return show;
-      })
-      .filter((s): s is SeriesItem => Boolean(s));
+    const byId = new Map<string, SeriesItem>();
+    for (let i = 0; i < seriesList.length; i++) {
+      byId.set(seriesList[i].id, seriesList[i]);
+    }
+    const shows: SeriesItem[] = [];
+    for (let i = 0; i < dailyDeckIds.length; i++) {
+      const id = dailyDeckIds[i];
+      const show = byId.get(id);
+      if (!show) continue;
+      if (dailyDeckScores && typeof dailyDeckScores[id] === 'number') {
+        const frozen = dailyDeckScores[id];
+        shows.push({
+          ...show,
+          buzz_score: frozen,
+          current_7d_score: frozen,
+        });
+      } else {
+        shows.push(show);
+      }
+    }
+    return shows;
   }, [dailyDeckIds, dailyDeckScores, seriesList]);
 
   // Active deck based on game mode
   const activeDeck = gameMode === 'daily' ? dailyDeckShows : endlessDeck;
 
-  // Game state
-  const [game, dispatchGame] = useTriviaGameState(Number(localStorage.getItem('tv_arena_best_streak') || 0));
+  // Game state (read best streak from localStorage once on mount)
+  const [initialBestStreak] = useState(() => Number(localStorage.getItem('tv_arena_best_streak') || 0));
+  const [game, dispatchGame] = useTriviaGameState(initialBestStreak);
   const {
     dailyRound, dailyScore, knownIdx, challengerIdx, endlessBag, streak, recordedFinalStreak,
     bestStreak, revealed, lastGuessCorrect, guessHistory, userAnswers, isSliding, isGameOverModalOpen,
@@ -678,7 +685,7 @@ export function TriviaGame({
 
       {/* DAILY LEADERBOARD PANEL */}
       {gameMode === 'daily' && dailySubView === 'leaderboard' ? (
-        <section className="bg-white/90 backdrop-blur-sm rounded-[28px] p-6 sm:p-8 border border-stone-200/80 shadow-soft-card">
+        <section className="bg-white rounded-[28px] p-6 sm:p-8 border border-stone-200/80 shadow-soft-card">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-stone-100">
             <div>
               <h2 className="font-serif text-xl sm:text-2xl font-semibold text-stone-900">
@@ -810,7 +817,7 @@ export function TriviaGame({
         <div className="text-center py-12 text-sm text-arena-muted">Loading today's challenge…</div>
       ) : gameMode === 'daily' && !isLoadingDailyDeck && (dailyDeckError || activeDeck.length < 2) ? (
         /* CLEAN EMPTY STATE: Today's Challenge Isn't Ready */
-        <div className="w-full max-w-xl mx-auto py-12 px-6 text-center bg-white/80 backdrop-blur rounded-[28px] border border-stone-200/80 shadow-soft-card my-6">
+        <div className="w-full max-w-xl mx-auto py-12 px-6 text-center bg-white rounded-[28px] border border-stone-200/80 shadow-soft-card my-6">
           <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 mx-auto flex items-center justify-center font-serif text-xl mb-4 border border-amber-200/60">
             🎯
           </div>
@@ -895,7 +902,7 @@ export function TriviaGame({
             }`}
           >
             {/* Left Card: KNOWN BENCHMARK */}
-            <article className="bg-[#F8FAF6]/90 backdrop-blur-sm rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 md:p-8 border border-stone-200/70 shadow-soft-card flex flex-col justify-between transition-all">
+            <article className="bg-[#F8FAF6] rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 md:p-8 border border-stone-200/70 shadow-soft-card flex flex-col justify-between transition-colors">
               <div>
                 <div className="flex items-center justify-between mb-3 sm:mb-4">
                   <span className="text-[10px] tracking-[0.22em] uppercase font-bold text-stone-400">
@@ -922,7 +929,7 @@ export function TriviaGame({
 
             {/* Right Card: CHALLENGER */}
             <article
-              className={`bg-[#F8FAF6]/90 backdrop-blur-sm rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 md:p-8 border shadow-soft-card flex flex-col justify-between transition-all ${
+              className={`bg-[#F8FAF6] rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 md:p-8 border shadow-soft-card flex flex-col justify-between transition-colors ${
                 revealed && lastGuessCorrect === false
                   ? 'animate-shake animate-strike border-rose-300'
                   : revealed && lastGuessCorrect === true
