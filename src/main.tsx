@@ -5,6 +5,12 @@ import App from './App';
 import { AuthProvider } from './lib/auth';
 import './index.css';
 
+// Upgrade preloaded Google Fonts stylesheet without render-blocking or inline onload (CSP-safe).
+const fontLink = document.getElementById('tv-arena-fonts') as HTMLLinkElement | null;
+if (fontLink) {
+  fontLink.rel = 'stylesheet';
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <BrowserRouter>

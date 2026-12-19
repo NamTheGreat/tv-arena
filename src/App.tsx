@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Routes,
   Route,
@@ -11,10 +11,10 @@ import {
 import { isSupabaseConfigured, SeriesItem, supabase } from './lib/supabase';
 import { useAuth } from './lib/auth';
 import { ArenaStats, computeArenaStats } from './lib/svgMath';
-import { ChartRange } from './components/TrajectoryChart';
-import { DatabaseStatusCard } from './components/DatabaseStatusCard';
-import { DailySharePage } from './components/DailySharePage';
+import type { ChartRange } from './components/trajectoryChartTypes';
+import type { AuthModalMode } from './components/AuthModal';
 import { UserProfileDropdown } from './components/UserProfileDropdown';
+import { LeaderboardTable } from './components/LeaderboardTable';
 import { leaderboardScore } from './lib/derivedScore';
 import { isEmbedPath } from './lib/embed';
 import { orderTelemetryPages, readLeaderboardQuery } from './lib/leaderboard';
@@ -23,16 +23,11 @@ import { deriveHistoricalRanks } from './lib/historicalRank';
 import { useWatchlist } from './lib/useWatchlist';
 import { useOnlineStatus } from './lib/useOnlineStatus';
 import { OfflineBanner } from './components/OfflineBanner';
-import { AuthModal, type AuthModalMode } from './components/AuthModal';
-import { MethodologyModal } from './components/MethodologyModal';
-import { LearnToPlayModal } from './components/LearnToPlayModal';
-import { NotFoundView } from './components/NotFoundView';
 import { useEscapeKey } from './lib/useEscapeKey';
 
-// Route components code-split with React.lazy
-const LeaderboardTable = React.lazy(() =>
-  import('./components/LeaderboardTable').then((m) => ({ default: m.LeaderboardTable }))
-);
+const titleCollator = new Intl.Collator();
+
+// Rare routes and closed modals code-split with React.lazy
 const ArenaContenders = React.lazy(() =>
   import('./components/ArenaContenders').then((m) => ({ default: m.ArenaContenders }))
 );
@@ -74,6 +69,24 @@ const ForYouView = React.lazy(() =>
 );
 const DeveloperPortalView = React.lazy(() =>
   import('./components/DeveloperPortalView').then((m) => ({ default: m.DeveloperPortalView }))
+);
+const DailySharePage = React.lazy(() =>
+  import('./components/DailySharePage').then((m) => ({ default: m.DailySharePage }))
+);
+const DatabaseStatusCard = React.lazy(() =>
+  import('./components/DatabaseStatusCard').then((m) => ({ default: m.DatabaseStatusCard }))
+);
+const AuthModal = React.lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const MethodologyModal = React.lazy(() =>
+  import('./components/MethodologyModal').then((m) => ({ default: m.MethodologyModal }))
+);
+const LearnToPlayModal = React.lazy(() =>
+  import('./components/LearnToPlayModal').then((m) => ({ default: m.LearnToPlayModal }))
+);
+const NotFoundView = React.lazy(() =>
+  import('./components/NotFoundView').then((m) => ({ default: m.NotFoundView }))
 );
 
 type TabKey = 'leaderboard' | 'for-you' | 'arena' | 'charts' | 'guess' | 'movers' | 'watchlist' | 'history' | 'friends' | 'records' | 'insights' | 'articles' | 'developers';
@@ -136,39 +149,54 @@ function LeaderboardRouteWrapper({
   const [searchParams, setSearchParams] = useSearchParams();
   const { searchTerm, sortBy, displayCount } = readLeaderboardQuery(searchParams);
 
-  const updateSearchParam = (key: string, value: string) => {
+  const updateSearchParam = useCallback((key: string, value: string) => {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       if (value) next.set(key, value);
       else next.delete(key);
       return next;
     }, { replace: true });
-  };
+  }, [setSearchParams]);
+
+  const handleSearchTermChange = useCallback((value: string) => updateSearchParam('q', value), [updateSearchParam]);
+  const handleSortChange = useCallback((value: 'score' | 'growth' | 'new') => {
+    updateSearchParam('sort', value === 'score' ? '' : value);
+  }, [updateSearchParam]);
+  const handleShowMore = useCallback(() => {
+    updateSearchParam('show', String(Math.min(200, displayCount + 20)));
+  }, [updateSearchParam, displayCount]);
+  const handleSelectBattle = useCallback((a: string, b: string) => navigate(`/arena/${a}/${b}`), [navigate]);
 
   useEffect(() => {
     document.title = watchlistOnly ? 'TV Arena — Your Watchlist' : 'TV Arena — Viewership Leaderboard';
   }, [watchlistOnly]);
 
   const rankedShows = useMemo(() => {
-    return [...seriesList]
-      .filter((s) => (platformFilter === 'ALL' ? true : s.network_group === platformFilter))
-      .filter((s) => (genreFilter === 'ALL' ? true : s.genre_group === genreFilter))
-      .filter((s) => (!watchlistOnly || watchlistIds.includes(s.id)))
-      .filter((s) => s.title.toLowerCase().includes(searchTerm.trim().toLowerCase()))
-      .sort((a, b) => {
-        if (sortBy === 'growth') {
-          return (b.delta_pct ?? Number.NEGATIVE_INFINITY) - (a.delta_pct ?? Number.NEGATIVE_INFINITY)
-            || a.title.localeCompare(b.title);
-        }
-        if (sortBy === 'new') {
-          const aIsNew = a.delta_pct == null;
-          const bIsNew = b.delta_pct == null;
-          return Number(bIsNew) - Number(aIsNew) || a.title.localeCompare(b.title);
-        }
-        return Number(b.buzz_score || 0) - Number(a.buzz_score || 0)
-          || (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER)
-          || a.title.localeCompare(b.title);
-      });
+    const normalizedQuery = searchTerm.trim().toLowerCase();
+    const watchlistSet = watchlistOnly ? new Set(watchlistIds) : null;
+    const filtered: SeriesItem[] = [];
+    for (let i = 0; i < seriesList.length; i++) {
+      const s = seriesList[i];
+      if (platformFilter !== 'ALL' && s.network_group !== platformFilter) continue;
+      if (genreFilter !== 'ALL' && s.genre_group !== genreFilter) continue;
+      if (watchlistSet && !watchlistSet.has(s.id)) continue;
+      if (normalizedQuery && !s.title.toLowerCase().includes(normalizedQuery)) continue;
+      filtered.push(s);
+    }
+    return filtered.sort((a, b) => {
+      if (sortBy === 'growth') {
+        return (b.delta_pct ?? Number.NEGATIVE_INFINITY) - (a.delta_pct ?? Number.NEGATIVE_INFINITY)
+          || titleCollator.compare(a.title, b.title);
+      }
+      if (sortBy === 'new') {
+        const aIsNew = a.delta_pct == null;
+        const bIsNew = b.delta_pct == null;
+        return Number(bIsNew) - Number(aIsNew) || titleCollator.compare(a.title, b.title);
+      }
+      return Number(b.buzz_score || 0) - Number(a.buzz_score || 0)
+        || (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER)
+        || titleCollator.compare(a.title, b.title);
+    });
   }, [seriesList, platformFilter, genreFilter, searchTerm, sortBy, watchlistOnly, watchlistIds]);
 
   const maxScore = useMemo(() => {
@@ -183,9 +211,9 @@ function LeaderboardRouteWrapper({
       searchTerm={searchTerm}
       sortBy={sortBy}
       displayCount={displayCount}
-      onSearchTermChange={(value) => updateSearchParam('q', value)}
-      onSortChange={(value) => updateSearchParam('sort', value === 'score' ? '' : value)}
-      onShowMore={() => updateSearchParam('show', String(Math.min(200, displayCount + 20)))}
+      onSearchTermChange={handleSearchTermChange}
+      onSortChange={handleSortChange}
+      onShowMore={handleShowMore}
       platformFilter={platformFilter}
       genreFilter={genreFilter}
       availablePlatforms={availablePlatforms}
@@ -193,7 +221,7 @@ function LeaderboardRouteWrapper({
       maxLeaderboardViewers={maxScore}
       setPlatformFilter={setPlatformFilter}
       setGenreFilter={setGenreFilter}
-      onSelectBattle={(a, b) => navigate(`/arena/${a}/${b}`)}
+      onSelectBattle={handleSelectBattle}
       watchlistIds={watchlistIds}
       pendingWatchlistIds={pendingWatchlistIds}
       onToggleWatchlist={onToggleWatchlist}
@@ -426,8 +454,10 @@ export default function App() {
   const [platformFilter, setPlatformFilter] = useState<string>('ALL');
   const [genreFilter, setGenreFilter] = useState<string>('ALL');
 
-  // Guess Best Streak from local storage for User Profile Header
-  const bestStreak = Number(localStorage.getItem('tv_arena_best_streak') || '0');
+  // Guess Best Streak from local storage read once on mount
+  const [bestStreak] = useState<number>(() => Number(localStorage.getItem('tv_arena_best_streak') || '0'));
+  const hasStartedDataLoadRef = useRef(false);
+  const routeNeedsSeriesData = !location.pathname.startsWith('/daily/') && !isDevelopersPath(location.pathname);
 
   // Determine active tab from URL pathname
   const activeTab: TabKey = useMemo(() => {
@@ -445,37 +475,67 @@ export default function App() {
     return 'leaderboard';
   }, [location.pathname]);
 
-  // Load live data from Supabase if configured
+  // Load static snapshot and live Supabase queries in parallel (eliminating sequential round-trip waterfall).
+  // Skip entirely on routes that do not consume seriesList (/daily/:n, /developers).
   useEffect(() => {
-    async function loadFromSupabase() {
+    if (!routeNeedsSeriesData || hasStartedDataLoadRef.current) return;
+    hasStartedDataLoadRef.current = true;
+    let active = true;
+    let liveResolved = false;
+    let hasSnapshot = false;
+
+    async function loadData() {
       setIsLoading(true);
       setDbError(null);
-      const snapshot = await fetchArenaSnapshot();
-      let hasSnapshot = false;
-      if (snapshot) {
-          const derived = deriveHistoricalRanks(snapshot.series);
-          const hydratedSeries = snapshot.series.map((s) => ({
-            ...s,
-            daily_ranks: s.daily_ranks && s.daily_ranks.length > 0 ? s.daily_ranks : derived.get(s.id) || [],
-          }));
+
+      const snapshotPromise = fetchArenaSnapshot().then((snapshot) => {
+        if (!active || !snapshot || liveResolved) return;
+        const derived = deriveHistoricalRanks(snapshot.series);
+        const hydratedSeries = snapshot.series.map((s) => ({
+          ...s,
+          daily_ranks: s.daily_ranks && s.daily_ranks.length > 0 ? s.daily_ranks : derived.get(s.id) || [],
+        }));
+        hasSnapshot = true;
         setSnapshotTime(snapshot.generated_at);
-          setSeriesList(hydratedSeries);
+        setSeriesList(hydratedSeries);
         setViewWarning(null);
         setIsLoading(false);
-        hasSnapshot = true;
-      }
+      });
+
       if (!supabase) {
-        if (!hasSnapshot) {
+        await snapshotPromise;
+        if (active && !hasSnapshot) {
           setIsLoading(false);
         }
         return;
       }
-      // The leaderboard view is the only source for displayed scores.
-      const { data, error } = await supabase
-        .from('series_leaderboard')
-        .select('*');
+
+      const client = supabase;
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+      const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
+
+      // Fire all 5 independent Supabase queries concurrently alongside snapshot.json.
+      const [
+        { data, error },
+        { data: recentAggregated, error: aggError },
+        { data: eventsData },
+        { data: breakoutData },
+        { data: contributionData },
+      ] = await Promise.all([
+        client.from('series_leaderboard').select('*'),
+        client.from('series_recent_telemetry').select('series_id, daily_series, daily_dates, daily_ranks'),
+        client.from('series_events').select('id, series_id, event_date, kind, label, source').order('event_date', { ascending: true }),
+        client.from('series_breakouts').select('series_id, reason, detected_date').gte('detected_date', sevenDaysAgoStr).order('detected_date', { ascending: false }),
+        client.from('series_signal_contributions').select('*'),
+      ]);
+
+      // Wait briefly if snapshot finished or keep live as source of truth
+      if (!active) return;
 
       if (error) {
+        await snapshotPromise;
+        if (!active) return;
         if (!hasSnapshot) {
           setViewWarning(`Failed to query dynamic 'series_leaderboard' view (${error.message}).`);
           setDbError(error.message);
@@ -483,6 +543,8 @@ export default function App() {
         setIsLoading(false);
         return;
       }
+
+      liveResolved = true;
       setViewWarning(null);
 
       if (!data || data.length === 0) {
@@ -491,99 +553,73 @@ export default function App() {
         return;
       }
 
-      if (data && data.length > 0) {
-        const telemetryValuesMap = new Map<string, number[]>();
-        const telemetryDatesMap = new Map<string, string[]>();
-        const telemetryRanksMap = new Map<string, number[]>();
+      const telemetryValuesMap = new Map<string, number[]>();
+      const telemetryDatesMap = new Map<string, string[]>();
+      const telemetryRanksMap = new Map<string, number[]>();
 
-        // 1. Primary: load pre-aggregated 90-day telemetry (1 row per show, bypassing 1,000-row limit)
-        const { data: recentAggregated, error: aggError } = await supabase
-          .from('series_recent_telemetry')
-          .select('series_id, daily_series, daily_dates, daily_ranks');
+      if (!aggError && recentAggregated && recentAggregated.length > 0) {
+        for (const row of recentAggregated) {
+          telemetryValuesMap.set(row.series_id, (row.daily_series || []).map(Number));
+          telemetryDatesMap.set(row.series_id, row.daily_dates || []);
+          telemetryRanksMap.set(row.series_id, (row.daily_ranks || []).map(Number));
+        }
+      } else {
+        // Fallback: paged query through raw daily scores using .range() to prevent 1,000-row cutoff
+        const ninetyDaysAgo = new Date();
+        ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+        const startDateStr = ninetyDaysAgo.toISOString().split('T')[0];
+        const PAGE_SIZE = 1000;
+        let from = 0;
+        const telemetryPages: Array<Array<{ series_id: string; daily_score: number | null; recorded_date: string }>> = [];
+        while (true) {
+          const { data: page, error: pageErr } = await client
+            .from('series_daily_scores')
+            .select('series_id, daily_score, recorded_date')
+            .gte('recorded_date', startDateStr)
+            .order('recorded_date', { ascending: true })
+            .order('series_id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
 
-        if (!aggError && recentAggregated && recentAggregated.length > 0) {
-          for (const row of recentAggregated) {
-            telemetryValuesMap.set(row.series_id, (row.daily_series || []).map(Number));
-            telemetryDatesMap.set(row.series_id, row.daily_dates || []);
-            telemetryRanksMap.set(row.series_id, (row.daily_ranks || []).map(Number));
-          }
-        } else {
-          // 2. Fallback: paged query through raw daily scores using .range() to prevent 1,000-row cutoff
-          const ninetyDaysAgo = new Date();
-          ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-          const startDateStr = ninetyDaysAgo.toISOString().split('T')[0];
-          const PAGE_SIZE = 1000;
-          let from = 0;
-          const telemetryPages: Array<Array<{ series_id: string; daily_score: number | null; recorded_date: string }>> = [];
-          while (true) {
-            const { data: page, error: pageErr } = await supabase
-              .from('series_daily_scores')
-              .select('series_id, daily_score, recorded_date')
-              .gte('recorded_date', startDateStr)
-              .order('recorded_date', { ascending: true })
-              .order('series_id', { ascending: true })
-              .range(from, from + PAGE_SIZE - 1);
+          if (pageErr || !page || page.length === 0) break;
+          telemetryPages.push(page);
+          if (page.length < PAGE_SIZE) break;
+          from += PAGE_SIZE;
+        }
+        for (const row of orderTelemetryPages(telemetryPages)) {
+          let arr = telemetryValuesMap.get(row.series_id);
+          if (!arr) { arr = []; telemetryValuesMap.set(row.series_id, arr); }
+          arr.push(Number(row.daily_score ?? 0));
 
-            if (pageErr || !page || page.length === 0) break;
-            telemetryPages.push(page);
-            if (page.length < PAGE_SIZE) break;
-            from += PAGE_SIZE;
-          }
-          for (const row of orderTelemetryPages(telemetryPages)) {
-              const arr = telemetryValuesMap.get(row.series_id) || [];
-              arr.push(Number(row.daily_score ?? 0));
-              telemetryValuesMap.set(row.series_id, arr);
+          let dateArr = telemetryDatesMap.get(row.series_id);
+          if (!dateArr) { dateArr = []; telemetryDatesMap.set(row.series_id, dateArr); }
+          dateArr.push(String(row.recorded_date));
+        }
+      }
 
-              const dateArr = telemetryDatesMap.get(row.series_id) || [];
-              dateArr.push(String(row.recorded_date));
-              telemetryDatesMap.set(row.series_id, dateArr);
+      if (!active) return;
+
+      const eventsMap = new Map<string, any[]>();
+      if (eventsData) {
+        for (const ev of eventsData as any[]) {
+          let arr = eventsMap.get(ev.series_id);
+          if (!arr) { arr = []; eventsMap.set(ev.series_id, arr); }
+          arr.push(ev);
+        }
+      }
+
+      const breakoutMap = new Map<string, string>();
+      if (breakoutData) {
+        for (const b of breakoutData as any[]) {
+          if (!breakoutMap.has(b.series_id)) {
+            breakoutMap.set(b.series_id, b.reason);
           }
         }
+      }
 
-        // Query breakouts detected in the last 7 days (aligning with weekly movers feed and snapshot)
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-        const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
-
-        const [
-          { data: eventsData },
-          { data: breakoutData },
-          { data: contributionData },
-        ] = await Promise.all([
-          supabase
-            .from('series_events')
-            .select('id, series_id, event_date, kind, label, source')
-            .order('event_date', { ascending: true }),
-          supabase
-            .from('series_breakouts')
-            .select('series_id, reason, detected_date')
-            .gte('detected_date', sevenDaysAgoStr)
-            .order('detected_date', { ascending: false }),
-          supabase
-            .from('series_signal_contributions')
-            .select('*'),
-        ]);
-
-        const eventsMap = new Map<string, any[]>();
-        if (eventsData) {
-          for (const ev of eventsData as any[]) {
-            const arr = eventsMap.get(ev.series_id) || [];
-            arr.push(ev);
-            eventsMap.set(ev.series_id, arr);
-          }
-        }
-
-        const breakoutMap = new Map<string, string>();
-        if (breakoutData) {
-          for (const b of breakoutData as any[]) {
-            if (!breakoutMap.has(b.series_id)) {
-              breakoutMap.set(b.series_id, b.reason);
-            }
-          }
-        }
-
-        const contributionMap = new Map(
-          (contributionData || []).map((row: any) => [row.series_id, {
+      const contributionMap = new Map<string, any>();
+      if (contributionData) {
+        for (const row of contributionData as any[]) {
+          contributionMap.set(row.series_id, {
             wiki_contribution: Number(row.wiki_contribution),
             reddit_contribution: Number(row.reddit_contribution),
             telemetry_days: row.telemetry_days,
@@ -591,39 +627,45 @@ export default function App() {
             last_wiki_date: row.last_wiki_date || null,
             last_reddit_date: row.last_reddit_date || null,
             wiki_observed_days: row.wiki_observed_days,
-          }])
-        );
+          });
+        }
+      }
 
-        const mapped: SeriesItem[] = data.map((row: any) => ({
+      const mapped: SeriesItem[] = data.map((row: any) => {
+        const score = leaderboardScore(row);
+        return {
           ...row,
-          buzz_score: leaderboardScore(row),
+          buzz_score: score,
           delta_pct: row.delta_pct !== null && row.delta_pct !== undefined ? Number(row.delta_pct) : null,
-          daily_series: telemetryValuesMap.get(row.id) || [leaderboardScore(row)],
+          daily_series: telemetryValuesMap.get(row.id) || [score],
           daily_dates: telemetryDatesMap.get(row.id) || [],
           daily_ranks: telemetryRanksMap.get(row.id) || [],
           events: eventsMap.get(row.id) || [],
           is_breakout: breakoutMap.has(row.id),
           breakout_reason: breakoutMap.get(row.id),
           signal_contributions: contributionMap.get(row.id),
-        }));
+        };
+      });
 
-        // If daily_ranks is empty (e.g. from raw telemetry fallback), derive deterministically
-        const needsDerivedRanks = mapped.some((s) => (!s.daily_ranks || s.daily_ranks.length === 0) && s.daily_series.length > 0);
-        if (needsDerivedRanks) {
-          const derivedMap = deriveHistoricalRanks(mapped);
-          for (const s of mapped) {
-            if (!s.daily_ranks || s.daily_ranks.length === 0) {
-              s.daily_ranks = derivedMap.get(s.id) || [];
-            }
+      const needsDerivedRanks = mapped.some((s) => (!s.daily_ranks || s.daily_ranks.length === 0) && s.daily_series.length > 0);
+      if (needsDerivedRanks) {
+        const derivedMap = deriveHistoricalRanks(mapped);
+        for (const s of mapped) {
+          if (!s.daily_ranks || s.daily_ranks.length === 0) {
+            s.daily_ranks = derivedMap.get(s.id) || [];
           }
         }
-
-        setSeriesList(mapped);
       }
+
+      setSeriesList(mapped);
       setIsLoading(false);
     }
-    loadFromSupabase();
-  }, []);
+
+    void loadData();
+    return () => {
+      active = false;
+    };
+  }, [routeNeedsSeriesData]);
 
 
   // Available platforms and genres dynamically derived from dataset
@@ -645,17 +687,19 @@ export default function App() {
 
   if (location.pathname.startsWith('/daily/')) {
     return (
-      <Routes>
-        <Route path="/daily/:n" element={<DailySharePage />} />
-        <Route
-          path="*"
-          element={
-            <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4 text-arena-charcoal">
-              <NotFoundView />
-            </div>
-          }
-        />
-      </Routes>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Routes>
+          <Route path="/daily/:n" element={<DailySharePage />} />
+          <Route
+            path="*"
+            element={
+              <div className="min-h-screen bg-arena-sand flex flex-col items-center justify-center p-4 text-arena-charcoal">
+                <NotFoundView />
+              </div>
+            }
+          />
+        </Routes>
+      </Suspense>
     );
   }
 
@@ -681,11 +725,13 @@ export default function App() {
   // Editorial and Developer Portal routes stay readable and surface honest fallbacks inline.
   if (!bypassDbGate && ((!isSupabaseConfigured && seriesList.length === 0) || dbError)) {
     return (
-      <DatabaseStatusCard
-        type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
-        errorMessage={dbError}
-        viewWarning={viewWarning}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DatabaseStatusCard
+          type={!isSupabaseConfigured ? 'unconfigured' : 'error'}
+          errorMessage={dbError}
+          viewWarning={viewWarning}
+        />
+      </Suspense>
     );
   }
 
@@ -774,12 +820,12 @@ export default function App() {
 
       {/* Shared Navigation Pill */}
       <nav aria-label="Main Navigation" className="mb-6 sm:mb-12 max-w-full px-2 py-2">
-        <div className="inline-flex flex-wrap items-center justify-center gap-0.5 sm:gap-1 bg-white/85 backdrop-blur-md p-1 sm:p-1.5 rounded-3xl sm:rounded-full border border-arena-border shadow-nav-pill">
+        <div className="inline-flex flex-wrap items-center justify-center gap-0.5 sm:gap-1 bg-white p-1 sm:p-1.5 rounded-3xl sm:rounded-full border border-arena-border shadow-nav-pill">
           {navItems.map((item) => (
             <button
               key={item.tabKey}
               onClick={() => navigate(item.path)}
-              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-all duration-200 cursor-pointer whitespace-nowrap ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-colors duration-200 cursor-pointer whitespace-nowrap ${
                 activeTab === item.tabKey
                   ? 'text-white bg-arena-terracotta shadow-pill'
                   : 'text-arena-muted hover:text-arena-charcoal'
@@ -948,11 +994,13 @@ export default function App() {
           onClick={() => setIsHealthModalOpen(false)}
         >
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-xl">
-            <DatabaseStatusCard
-              type="healthy"
-              viewWarning={viewWarning}
-              onClose={() => setIsHealthModalOpen(false)}
-            />
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <DatabaseStatusCard
+                type="healthy"
+                viewWarning={viewWarning}
+                onClose={() => setIsHealthModalOpen(false)}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -962,7 +1010,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setIsLearnModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/75 hover:bg-white border border-stone-200/90 hover:border-stone-300 text-stone-600 hover:text-stone-900 text-[11px] sm:text-xs font-medium tracking-wide shadow-sm transition-all duration-150 cursor-pointer hover:shadow"
+          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/75 hover:bg-white border border-stone-200/90 hover:border-stone-300 text-stone-600 hover:text-stone-900 text-[11px] sm:text-xs font-medium tracking-wide shadow-sm transition-colors duration-150 cursor-pointer hover:shadow"
         >
           <svg className="w-3.5 h-3.5 text-arena-terracotta" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="10" />
@@ -972,21 +1020,23 @@ export default function App() {
         </button>
       </div>
 
-      {isAuthModalOpen && (
-        <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
-      )}
-      {isMethodologyOpen && (
-        <MethodologyModal
-          isOpen={isMethodologyOpen}
-          onClose={() => setIsMethodologyOpen(false)}
-        />
-      )}
-      {isLearnModalOpen && (
-        <LearnToPlayModal
-          isOpen={isLearnModalOpen}
-          onClose={() => setIsLearnModalOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {isAuthModalOpen && (
+          <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} initialMode={authModalMode} />
+        )}
+        {isMethodologyOpen && (
+          <MethodologyModal
+            isOpen={isMethodologyOpen}
+            onClose={() => setIsMethodologyOpen(false)}
+          />
+        )}
+        {isLearnModalOpen && (
+          <LearnToPlayModal
+            isOpen={isLearnModalOpen}
+            onClose={() => setIsLearnModalOpen(false)}
+          />
+        )}
+      </Suspense>
       </div>
     </div>
   );
