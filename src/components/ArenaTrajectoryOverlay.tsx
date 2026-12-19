@@ -1,10 +1,18 @@
+import { useMemo } from 'react';
 import { buildComparisonPath, compareLast30Days } from '../lib/arenaComparison';
 import { SeriesItem } from '../lib/supabase';
 
 export function ArenaTrajectoryOverlay({ leftShow, rightShow }: { leftShow: SeriesItem; rightShow: SeriesItem }) {
-  const comparison = compareLast30Days(leftShow, rightShow);
-  const values = comparison.days.flatMap((day) => [day.left, day.right]).filter((value): value is number => value !== null);
-  const maxValue = Math.max(...values, 1);
+  const { comparison, maxValue } = useMemo(() => {
+    const cmp = compareLast30Days(leftShow, rightShow);
+    let max = 1;
+    for (let i = 0; i < cmp.days.length; i++) {
+      const d = cmp.days[i];
+      if (d.left !== null && d.left > max) max = d.left;
+      if (d.right !== null && d.right > max) max = d.right;
+    }
+    return { comparison: cmp, maxValue: max };
+  }, [leftShow, rightShow]);
 
   return (
     <section className="mt-6 border-t border-arena-border/60 pt-5" aria-label="30 day head-to-head history">

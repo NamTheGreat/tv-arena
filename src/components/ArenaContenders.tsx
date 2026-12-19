@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { SeriesItem } from '../lib/supabase';
 import { ArenaTrajectoryOverlay } from './ArenaTrajectoryOverlay';
 
@@ -81,9 +81,14 @@ export function ContenderCombobox({
   borderColorClass,
 }: ContenderComboboxProps) {
   const [activeIndex, setActiveIndex] = useState(0);
-  const options = seriesList
-    .filter((show) => show.title.toLowerCase().includes(search.toLowerCase()))
-    .slice(0, 6);
+  const options = useMemo(() => {
+    const query = search.toLowerCase();
+    const matched: SeriesItem[] = [];
+    for (let i = 0; i < seriesList.length && matched.length < 6; i++) {
+      if (seriesList[i].title.toLowerCase().includes(query)) matched.push(seriesList[i]);
+    }
+    return matched;
+  }, [seriesList, search]);
 
   const select = (show: SeriesItem) => {
     onSelect(show);

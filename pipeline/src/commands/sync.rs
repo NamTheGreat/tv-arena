@@ -5,9 +5,9 @@ use std::{thread, time::Duration, time::Instant};
 
 use crate::clients::http::create_http_client;
 use crate::clients::supabase::{
-    batch_record_daily_telemetry, create_sync_run, fetch_imdb_ids, fetch_prev_reddit_metrics,
-    fetch_series, fetch_series_signal_history, record_series_breakout, store_imdb_id,
-    update_sync_run, SyncRunUpdate,
+    batch_record_daily_telemetry, batch_record_series_breakouts, create_sync_run,
+    fetch_batch_signal_history, fetch_imdb_ids, fetch_prev_reddit_metrics, fetch_series,
+    store_imdb_id, update_sync_run, SyncRunUpdate,
 };
 use crate::clients::{HttpTelemetryFetcher, TelemetryFetcher};
 use crate::config::Config;
@@ -18,6 +18,19 @@ pub fn run_sync(config: &Config) -> Result<()> {
     let fetcher = HttpTelemetryFetcher::new(&client, config);
     run_sync_with_fetcher(config, &client, &fetcher)?;
     Ok(())
+}
+
+fn strip_secondary_signals(value: &mut serde_json::Value) {
+    if let Some(obj) = value.as_object_mut() {
+        for key in [
+            "social_mentions",
+            "imdb_rating",
+            "imdb_votes",
+            "imdb_episode",
+        ] {
+            obj.remove(key);
+        }
+    }
 }
 
 pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
@@ -75,6 +88,16 @@ pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
     let mut wiki_failures = 0;
     let mut reddit_failures = 0;
     let mut error_log = String::new();
+
+    struct PendingTelemetry {
+        show_id: String,
+        title: String,
+        row: serde_json::Value,
+        has_secondary: bool,
+        today_wiki: i64,
+        today_reddit: Option<i64>,
+    }
+    let mut pending_rows: Vec<PendingTelemetry> = Vec::with_capacity(shows.len());
 
     for show in &shows {
         let Some(show_id) = &show.id else { continue };
@@ -207,92 +230,161 @@ pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
         let has_secondary =
             row.get("social_mentions").is_some() || row.get("imdb_rating").is_some();
 
-        let mut insert = batch_record_daily_telemetry(client, config, vec![row.clone()]);
-        if insert.is_err() && has_secondary {
+        pending_rows.push(PendingTelemetry {
+            show_id: show_id.clone(),
+            title: show.title.clone(),
+            row,
+            has_secondary,
+            today_wiki: day.views,
+            today_reddit: reddit_stats.map(|(comments, _)| comments),
+        });
+        thread::sleep(Duration::from_millis(600));
+    }
+
+    // Flush daily telemetry writes in batches instead of one POST per show.
+    const TELEMETRY_BATCH_SIZE: usize = 50;
+    let mut persisted_rows: Vec<PendingTelemetry> = Vec::with_capacity(pending_rows.len());
+    let mut pending_iter = pending_rows.into_iter().peekable();
+    while pending_iter.peek().is_some() {
+        let mut chunk = Vec::with_capacity(TELEMETRY_BATCH_SIZE);
+        for _ in 0..TELEMETRY_BATCH_SIZE {
+            match pending_iter.next() {
+                Some(item) => chunk.push(item),
+                None => break,
+            }
+        }
+        let batch_has_secondary = chunk.iter().any(|item| item.has_secondary);
+        let payload: Vec<serde_json::Value> = chunk.iter().map(|item| item.row.clone()).collect();
+        let mut insert = batch_record_daily_telemetry(client, config, payload);
+        if insert.is_err() && batch_has_secondary {
             // Most likely the secondary columns are not migrated yet. Core telemetry must still land.
             eprintln!(
-                "⚠️  Retrying '{}' without secondary signals after: {:#}",
-                show.title,
+                "⚠️  Retrying batch of {} show(s) without secondary signals after: {:#}",
+                chunk.len(),
                 insert.as_ref().err().unwrap()
             );
-            if let Some(obj) = row.as_object_mut() {
-                for key in [
-                    "social_mentions",
-                    "imdb_rating",
-                    "imdb_votes",
-                    "imdb_episode",
-                ] {
-                    obj.remove(key);
-                }
-            }
-            insert = batch_record_daily_telemetry(client, config, vec![row]);
+            let stripped: Vec<serde_json::Value> = chunk
+                .iter()
+                .map(|item| {
+                    let mut cloned = item.row.clone();
+                    strip_secondary_signals(&mut cloned);
+                    cloned
+                })
+                .collect();
+            insert = batch_record_daily_telemetry(client, config, stripped);
         }
 
         if let Err(e) = insert {
-            let msg = format!(
-                "Failed batch recording daily telemetry for '{}': {:#}",
-                show.title, e
-            );
-            eprintln!("❌ {}", msg);
-            if !error_log.is_empty() {
-                error_log.push_str("; ");
+            if chunk.len() > 1 {
+                eprintln!(
+                    "⚠️  Batch insert of {} show(s) failed ({:#}); falling back to per-show writes",
+                    chunk.len(),
+                    e
+                );
+                for item in chunk {
+                    let mut single_insert =
+                        batch_record_daily_telemetry(client, config, vec![item.row.clone()]);
+                    if single_insert.is_err() && item.has_secondary {
+                        let mut stripped = item.row.clone();
+                        strip_secondary_signals(&mut stripped);
+                        single_insert =
+                            batch_record_daily_telemetry(client, config, vec![stripped]);
+                    }
+                    match single_insert {
+                        Ok(()) => persisted_rows.push(item),
+                        Err(row_err) => {
+                            let msg = format!(
+                                "Failed recording daily telemetry for '{}': {:#}",
+                                item.title, row_err
+                            );
+                            eprintln!("❌ {}", msg);
+                            if !error_log.is_empty() {
+                                error_log.push_str("; ");
+                            }
+                            error_log.push_str(&msg);
+                            fetch_failures += 1;
+                        }
+                    }
+                }
+            } else {
+                let item = &chunk[0];
+                let msg = format!(
+                    "Failed recording daily telemetry for '{}': {:#}",
+                    item.title, e
+                );
+                eprintln!("❌ {}", msg);
+                if !error_log.is_empty() {
+                    error_log.push_str("; ");
+                }
+                error_log.push_str(&msg);
+                fetch_failures += 1;
             }
-            error_log.push_str(&msg);
-            fetch_failures += 1;
             continue;
         }
 
-        // Run Anomaly / Breakout Detection for wiki_views and reddit_comments
-        let history = fetch_series_signal_history(client, config, show_id, &recorded_date, 14);
-        let today_wiki = day.views;
-        let today_reddit = reddit_stats.map(|(comments, _)| comments);
+        persisted_rows.extend(chunk);
+    }
 
-        if let Some(wiki_breakout) = detect_signal_breakout(
-            &history.wiki_views,
-            today_wiki,
-            "wiki_views",
-            WIKI_VIEWS_FLOOR,
-        ) {
-            println!(
-                "🔥 Statistical Breakout (Wiki) for '{}': {} ({} vs baseline {:.0})",
-                show.title, wiki_breakout.reason, wiki_breakout.value, wiki_breakout.baseline_mean
-            );
-            if let Err(e) =
-                record_series_breakout(client, config, show_id, &recorded_date, &wiki_breakout)
-            {
-                eprintln!("⚠️  Could not record breakout for '{}': {}", show.title, e);
-            } else {
-                breakouts_flagged += 1;
+    // Batch-fetch 14-day signal history and run anomaly/breakout detection once for all updated shows.
+    let updated_ids: Vec<String> = persisted_rows
+        .iter()
+        .map(|item| item.show_id.clone())
+        .collect();
+    let history_map = fetch_batch_signal_history(client, config, &updated_ids, &recorded_date, 14);
+    let mut detected_breakouts: Vec<(String, &str, crate::engine::anomaly::BreakoutDetection)> =
+        Vec::new();
+
+    for item in &persisted_rows {
+        if let Some(history) = history_map.get(&item.show_id) {
+            if let Some(wiki_breakout) = detect_signal_breakout(
+                &history.wiki_views,
+                item.today_wiki,
+                "wiki_views",
+                WIKI_VIEWS_FLOOR,
+            ) {
+                println!(
+                    "🔥 Statistical Breakout (Wiki) for '{}': {} ({} vs baseline {:.0})",
+                    item.title,
+                    wiki_breakout.reason,
+                    wiki_breakout.value,
+                    wiki_breakout.baseline_mean
+                );
+                detected_breakouts.push((item.show_id.clone(), &recorded_date, wiki_breakout));
             }
-        }
 
-        if let Some(reddit_breakout) = today_reddit.and_then(|value| {
-            detect_signal_breakout(
-                &history.reddit_comments,
-                value,
-                "reddit_comments",
-                REDDIT_COMMENTS_FLOOR,
-            )
-        }) {
-            println!(
-                "🔥 Statistical Breakout (Reddit) for '{}': {} ({} vs baseline {:.0})",
-                show.title,
-                reddit_breakout.reason,
-                reddit_breakout.value,
-                reddit_breakout.baseline_mean
-            );
-            if let Err(e) =
-                record_series_breakout(client, config, show_id, &recorded_date, &reddit_breakout)
-            {
-                eprintln!("⚠️  Could not record breakout for '{}': {}", show.title, e);
-            } else {
-                breakouts_flagged += 1;
+            if let Some(reddit_breakout) = item.today_reddit.and_then(|value| {
+                detect_signal_breakout(
+                    &history.reddit_comments,
+                    value,
+                    "reddit_comments",
+                    REDDIT_COMMENTS_FLOOR,
+                )
+            }) {
+                println!(
+                    "🔥 Statistical Breakout (Reddit) for '{}': {} ({} vs baseline {:.0})",
+                    item.title,
+                    reddit_breakout.reason,
+                    reddit_breakout.value,
+                    reddit_breakout.baseline_mean
+                );
+                detected_breakouts.push((item.show_id.clone(), &recorded_date, reddit_breakout));
             }
         }
 
         updated_count += 1;
-        println!("✓ {}: recorded telemetry for {}", show.title, recorded_date);
-        thread::sleep(Duration::from_millis(600));
+        println!("✓ {}: recorded telemetry for {}", item.title, recorded_date);
+    }
+
+    if !detected_breakouts.is_empty() {
+        let refs: Vec<(String, &str, &crate::engine::anomaly::BreakoutDetection)> =
+            detected_breakouts
+                .iter()
+                .map(|(id, date, b)| (id.clone(), *date, b))
+                .collect();
+        match batch_record_series_breakouts(client, config, refs) {
+            Ok(()) => breakouts_flagged += detected_breakouts.len(),
+            Err(e) => eprintln!("⚠️  Could not record breakout batch: {}", e),
+        }
     }
 
     println!(

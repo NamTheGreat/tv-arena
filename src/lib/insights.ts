@@ -65,23 +65,30 @@ export function pivotShares<T extends { week_start: string }>(
   value: (r: T) => number,
   topN = 5,
 ): PivotedChart {
-  const labels = [...new Set(rows.map((r) => r.week_start))].sort();
+  const labelSet = new Set<string>();
+  for (let i = 0; i < rows.length; i++) labelSet.add(rows[i].week_start);
+  const labels = Array.from(labelSet).sort();
   if (!labels.length) return { labels, series: [] };
   const latest = labels[labels.length - 1];
   const latestByCat = new Map<string, number>();
   const totalByCat = new Map<string, number>();
-  for (const r of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
     const c = category(r);
-    totalByCat.set(c, (totalByCat.get(c) ?? 0) + value(r));
-    if (r.week_start === latest) latestByCat.set(c, value(r));
+    const v = value(r);
+    totalByCat.set(c, (totalByCat.get(c) ?? 0) + v);
+    if (r.week_start === latest) latestByCat.set(c, v);
   }
-  const ranked = [...totalByCat.keys()].sort(
+  const ranked = Array.from(totalByCat.keys()).sort(
     (a, b) => (latestByCat.get(b) ?? 0) - (latestByCat.get(a) ?? 0) || (totalByCat.get(b) ?? 0) - (totalByCat.get(a) ?? 0) || a.localeCompare(b),
   );
   const top = ranked.slice(0, topN);
+  const topSet = new Set(top);
   const cellValue = new Map<string, number>();
-  for (const r of rows) {
-    const c = top.includes(category(r)) ? category(r) : 'Other';
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rawCat = category(r);
+    const c = topSet.has(rawCat) ? rawCat : 'Other';
     const key = `${c}|${r.week_start}`;
     cellValue.set(key, (cellValue.get(key) ?? 0) + value(r));
   }
@@ -144,13 +151,19 @@ export interface ScatterData {
 
 /** Shows missing either signal are skipped (never treated as 0). Log scale uses ln(1 + value). */
 export function buildScatter(rows: SignalPoint[], xKey: SignalKey, yKey: SignalKey, logScale: boolean): ScatterData {
-  const t = (v: number) => (logScale ? Math.log1p(v) : v);
-  const points = rows.flatMap((r) => {
+  const points: (Point & { title: string; slug: string })[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
     const x = r[xKey];
     const y = r[yKey];
-    if (x === null || y === null || x === undefined || y === undefined || x < 0 || y < 0) return [];
-    return [{ x: t(Number(x)), y: t(Number(y)), title: r.title, slug: r.slug }];
-  });
+    if (x === null || y === null || x === undefined || y === undefined || x < 0 || y < 0) continue;
+    points.push({
+      x: logScale ? Math.log1p(Number(x)) : Number(x),
+      y: logScale ? Math.log1p(Number(y)) : Number(y),
+      title: r.title,
+      slug: r.slug,
+    });
+  }
   return { points, regression: linearRegression(points), logScale };
 }
 

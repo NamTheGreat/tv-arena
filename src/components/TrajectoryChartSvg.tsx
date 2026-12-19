@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { sampleDailyValues, buildChartGeometry, buildMobileChartGeometry } from '../lib/svgMath';
 import { ChartRange, ChartMetric, ActiveChartShow, ChartEvent } from './trajectoryChartTypes';
 import { sampleDailyRanks, buildRankChartGeometry, buildMobileRankChartGeometry } from '../lib/historicalRank';
@@ -16,12 +16,40 @@ interface Props {
   setHoveredSlug: (slug: string | null) => void;
 }
 
-export function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTicks, xAxisLabels, activeEvents, activeShows, maxChartScale, isolatedSlug, hoveredSlug, setHoveredSlug }: Props) {
+export const TrajectoryChartSvg = React.memo(function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTicks, xAxisLabels, activeEvents, activeShows, maxChartScale, isolatedSlug, hoveredSlug, setHoveredSlug }: Props) {
+  // Memoize SVG paths & points so hover/isolation changes only toggle opacity & strokeWidth
+  const showGeometries = useMemo(() => {
+    const isRank = chartMetric === 'rank';
+    return activeShows.map((show) => {
+      if (isRank) {
+        const sampled = sampleDailyRanks(show.daily_ranks || [], chartRange);
+        return {
+          slug: show.slug,
+          color: show.assignedColor,
+          mobile: buildMobileRankChartGeometry(sampled, maxChartScale),
+          desktop: buildRankChartGeometry(sampled, maxChartScale),
+        };
+      }
+      const sampled = sampleDailyValues(show.daily_series, chartRange);
+      return {
+        slug: show.slug,
+        color: show.assignedColor,
+        mobile: buildMobileChartGeometry(sampled, maxChartScale),
+        desktop: buildChartGeometry(sampled, maxChartScale),
+      };
+    });
+  }, [activeShows, chartMetric, chartRange, maxChartScale]);
+
+  const ariaLabel = useMemo(
+    () => `Normalized ${chartRange} engagement trajectories for ${activeShows.map((show) => show.title).join(', ')}`,
+    [chartRange, activeShows],
+  );
+
   return (
     <>
       {/* Mobile SVG (viewBox="0 0 340 185") */}
       <div className="block sm:hidden relative w-full overflow-hidden mt-1 mb-6">
-        <svg role="img" aria-label={`Normalized ${chartRange} engagement trajectories for ${activeShows.map((show) => show.title).join(', ')}`} className="w-full h-auto select-none chart-group" viewBox="0 0 340 185">
+        <svg role="img" aria-label={ariaLabel} className="w-full h-auto select-none chart-group" viewBox="0 0 340 185">
           <line stroke="#ECE5DA" strokeDasharray="2 3" x1="35" x2="335" y1="20" y2="20" />
           <text fill="#A89F91" fontSize="9" textAnchor="end" x="30" y="23">
             {chartYTicks[0]?.label || '100%'}
@@ -72,32 +100,27 @@ export function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTi
             </g>
           ))}
 
-          {activeShows.map((show) => {
-            const isRank = chartMetric === 'rank';
-            const { pathD, points } = isRank
-              ? buildMobileRankChartGeometry(sampleDailyRanks(show.daily_ranks || [], chartRange), maxChartScale)
-              : buildMobileChartGeometry(sampleDailyValues(show.daily_series, chartRange), maxChartScale);
-            const color = show.assignedColor;
-            const isIsolated = isolatedSlug === show.slug;
-            const isDimmed = (isolatedSlug && !isIsolated) || (hoveredSlug && hoveredSlug !== show.slug);
-            const isHighlighted = (isolatedSlug === show.slug) || (hoveredSlug === show.slug);
+          {showGeometries.map(({ slug, color, mobile }) => {
+            const isIsolated = isolatedSlug === slug;
+            const isDimmed = (isolatedSlug && !isIsolated) || (hoveredSlug && hoveredSlug !== slug);
+            const isHighlighted = (isolatedSlug === slug) || (hoveredSlug === slug);
 
             return (
               <g
-                key={show.slug}
+                key={slug}
                 opacity={isDimmed ? 0.2 : 1}
                 className="transition-opacity duration-200"
               >
                 <path
                   className="chart-line"
-                  d={pathD}
+                  d={mobile.pathD}
                   fill="none"
                   stroke={color}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth={isHighlighted ? 3.5 : 2}
                 />
-                {points.map((pt, i) => (
+                {mobile.points.map((pt, i) => (
                   <circle
                     key={i}
                     cx={pt.x}
@@ -119,7 +142,7 @@ export function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTi
 
       {/* Desktop SVG (viewBox="0 0 1000 420") */}
       <div className="hidden sm:block relative w-full overflow-hidden mt-1 mb-8" data-purpose="svg-trend-visualization">
-        <svg role="img" aria-label={`Normalized ${chartRange} engagement trajectories for ${activeShows.map((show) => show.title).join(', ')}`} className="w-full h-auto select-none chart-group" viewBox="0 0 1000 420" xmlns="http://www.w3.org/2000/svg">
+        <svg role="img" aria-label={ariaLabel} className="w-full h-auto select-none chart-group" viewBox="0 0 1000 420" xmlns="http://www.w3.org/2000/svg">
           <line stroke="#ECE5DA" strokeDasharray="3 4" x1="75" x2="960" y1="40" y2="40" />
           <text fill="#A89F91" fontSize="11" textAnchor="end" x="65" y="44">
             {chartYTicks[0]?.label || '100%'}
@@ -190,34 +213,29 @@ export function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTi
             </g>
           ))}
 
-          {activeShows.map((show) => {
-            const isRank = chartMetric === 'rank';
-            const { pathD, points } = isRank
-              ? buildRankChartGeometry(sampleDailyRanks(show.daily_ranks || [], chartRange), maxChartScale)
-              : buildChartGeometry(sampleDailyValues(show.daily_series, chartRange), maxChartScale);
-            const color = show.assignedColor;
-            const isIsolated = isolatedSlug === show.slug;
-            const isDimmed = (isolatedSlug && !isIsolated) || (hoveredSlug && hoveredSlug !== show.slug);
-            const isHighlighted = (isolatedSlug === show.slug) || (hoveredSlug === show.slug);
+          {showGeometries.map(({ slug, color, desktop }) => {
+            const isIsolated = isolatedSlug === slug;
+            const isDimmed = (isolatedSlug && !isIsolated) || (hoveredSlug && hoveredSlug !== slug);
+            const isHighlighted = (isolatedSlug === slug) || (hoveredSlug === slug);
 
             return (
               <g
-                key={show.slug}
+                key={slug}
                 opacity={isDimmed ? 0.2 : 1}
                 className="transition-opacity duration-200"
-                onMouseEnter={() => setHoveredSlug(show.slug)}
+                onMouseEnter={() => setHoveredSlug(slug)}
                 onMouseLeave={() => setHoveredSlug(null)}
               >
                 <path
                   className="chart-line"
-                  d={pathD}
+                  d={desktop.pathD}
                   fill="none"
                   stroke={color}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth={isHighlighted ? 4 : 2.5}
                 />
-                {points.map((pt, i) => (
+                {desktop.points.map((pt, i) => (
                   <circle
                     key={i}
                     cx={pt.x}
@@ -238,4 +256,4 @@ export function TrajectoryChartSvg({ chartRange, chartMetric = 'score', chartYTi
       </div>
     </>
   );
-}
+});

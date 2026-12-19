@@ -145,46 +145,54 @@ export function computeTasteProfile(seriesList: SeriesItem[], watchlistIds: stri
   };
 }
 
-/**
- * Computes positive Pearson correlation (>= 0) between two shows' trailing daily engagement curves.
- * Aligns on daily_dates when both series carry date labels; requires >= 7 overlapping days with variance.
- */
-export function computeTrajectoryCorrelation(seriesA: SeriesItem, seriesB: SeriesItem): number | null {
+function computeCorrelationFromMaps(
+  seriesA: SeriesItem,
+  seriesB: SeriesItem,
+  mapA: Map<string, number> | null,
+  mapB: Map<string, number> | null,
+): number | null {
   const valuesA = seriesA.daily_series || [];
   const valuesB = seriesB.daily_series || [];
-  const datesA = seriesA.daily_dates || [];
   const datesB = seriesB.daily_dates || [];
 
-  const pairs: [number, number][] = [];
-  if (datesA.length === valuesA.length && datesB.length === valuesB.length && datesA.length > 0 && datesB.length > 0) {
-    const mapA = new Map<string, number>();
-    for (let i = 0; i < datesA.length; i += 1) {
-      mapA.set(datesA[i], Number(valuesA[i] ?? 0));
-    }
-    for (let i = 0; i < datesB.length; i += 1) {
-      const aVal = mapA.get(datesB[i]);
-      if (aVal !== undefined) {
-        pairs.push([aVal, Number(valuesB[i] ?? 0)]);
-      }
+  let xs: number[] = [];
+  let ys: number[] = [];
+  if (mapA && mapB) {
+    // Iterate shorter side's dates and match in O(D) with zero inner Map allocation
+    const baseDates = seriesB.daily_dates!.length <= seriesA.daily_dates!.length ? datesB : seriesA.daily_dates!;
+    const aVals = mapA;
+    const bVals = mapB;
+    for (let i = 0; i < baseDates.length; i++) {
+      const d = baseDates[i];
+      const av = aVals.get(d);
+      if (av === undefined) continue;
+      const bv = bVals.get(d);
+      if (bv === undefined) continue;
+      xs.push(av);
+      ys.push(bv);
     }
   } else {
     const len = Math.min(valuesA.length, valuesB.length);
     const offsetA = valuesA.length - len;
     const offsetB = valuesB.length - len;
+    xs = new Array<number>(len);
+    ys = new Array<number>(len);
     for (let i = 0; i < len; i += 1) {
-      pairs.push([Number(valuesA[offsetA + i] ?? 0), Number(valuesB[offsetB + i] ?? 0)]);
+      xs[i] = Number(valuesA[offsetA + i] ?? 0);
+      ys[i] = Number(valuesB[offsetB + i] ?? 0);
     }
   }
 
-  const recent = pairs.slice(-30);
-  const n = recent.length;
-  if (n < 7) return null;
+  const total = xs.length;
+  if (total < 7) return null;
+  const start = total > 30 ? total - 30 : 0;
+  const n = total - start;
 
   let sumX = 0;
   let sumY = 0;
-  for (const [x, y] of recent) {
-    sumX += x;
-    sumY += y;
+  for (let i = start; i < total; i++) {
+    sumX += xs[i];
+    sumY += ys[i];
   }
   const meanX = sumX / n;
   const meanY = sumY / n;
@@ -192,15 +200,36 @@ export function computeTrajectoryCorrelation(seriesA: SeriesItem, seriesB: Serie
   let sxx = 0;
   let syy = 0;
   let sxy = 0;
-  for (const [x, y] of recent) {
-    const dx = x - meanX;
-    const dy = y - meanY;
+  for (let i = start; i < total; i++) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
     sxx += dx * dx;
     syy += dy * dy;
     sxy += dx * dy;
   }
   if (sxx <= 0 || syy <= 0) return null;
   return Math.max(0, sxy / Math.sqrt(sxx * syy));
+}
+
+function buildDateValueMap(show: SeriesItem): Map<string, number> | null {
+  const values = show.daily_series || [];
+  const dates = show.daily_dates || [];
+  if (dates.length !== values.length || dates.length === 0) return null;
+  const map = new Map<string, number>();
+  for (let i = 0; i < dates.length; i += 1) {
+    map.set(dates[i], Number(values[i] ?? 0));
+  }
+  return map;
+}
+
+/**
+ * Computes positive Pearson correlation (>= 0) between two shows' trailing daily engagement curves.
+ * Aligns on daily_dates when both series carry date labels; requires >= 7 overlapping days with variance.
+ */
+export function computeTrajectoryCorrelation(seriesA: SeriesItem, seriesB: SeriesItem): number | null {
+  const mapA = buildDateValueMap(seriesA);
+  const mapB = mapA ? buildDateValueMap(seriesB) : null;
+  return computeCorrelationFromMaps(seriesA, seriesB, mapA, mapB);
 }
 
 export function formatRecommendationReason({
@@ -253,10 +282,40 @@ export function rankRecommendations({
   limit = 12,
 }: LocalRankOptions): ForYouRecommendation[] {
   const watchSet = new Set(watchlistIds);
-  const watchedShows = seriesList.filter((s) => watchSet.has(s.id));
+  const watchedShows: SeriesItem[] = [];
+  const genreCounts = new Map<string, number>();
+  const networkCounts = new Map<string, number>();
+  let logSum = 0;
+  let positiveCount = 0;
+
+  for (let i = 0; i < seriesList.length; i++) {
+    const s = seriesList[i];
+    if (!watchSet.has(s.id)) continue;
+    watchedShows.push(s);
+    if (s.genre_group) {
+      genreCounts.set(s.genre_group, (genreCounts.get(s.genre_group) ?? 0) + 1);
+    }
+    if (s.network_group && s.network_group !== 'Other') {
+      networkCounts.set(s.network_group, (networkCounts.get(s.network_group) ?? 0) + 1);
+    }
+    const score = getSeriesScore(s);
+    if (score > 0) {
+      logSum += Math.log1p(score);
+      positiveCount += 1;
+    }
+  }
   if (watchedShows.length < MIN_WATCHLIST_FOR_RECOMMENDATIONS) return [];
 
-  const profile = computeTasteProfile(seriesList, watchlistIds);
+  const totalWatched = watchedShows.length || 1;
+  const genreShares = new Map<string, number>();
+  for (const [k, count] of genreCounts) genreShares.set(k, count / totalWatched);
+  const networkShares = new Map<string, number>();
+  for (const [k, count] of networkCounts) networkShares.set(k, count / totalWatched);
+  const avgLogScore = positiveCount > 0 ? logSum / positiveCount : 0;
+
+  // Precompute watched date->value maps and ID lookup once (avoids N*W Map allocations)
+  const watchedMaps = watchedShows.map(buildDateValueMap);
+  const watchedById = new Map(watchedShows.map((w) => [w.id, w]));
   const results: ForYouRecommendation[] = [];
 
   for (const candidate of seriesList) {
@@ -269,17 +328,19 @@ export function rankRecommendations({
 
     if (score7d <= 0 && collabScore <= 0) continue;
 
-    const genreShare = profile.genreShares.get(candidate.genre_group) ?? 0;
+    const genreShare = genreShares.get(candidate.genre_group) ?? 0;
     const networkShare =
       candidate.network_group !== 'Other'
-        ? profile.networkShares.get(candidate.network_group) ?? 0
+        ? networkShares.get(candidate.network_group) ?? 0
         : 0;
     const affinityScore = Math.min(1, 0.7 * genreShare + 0.3 * networkShare);
 
+    const candidateMap = buildDateValueMap(candidate);
     let bestCorr: number | null = null;
     let bestTrajAnchor: SeriesItem | null = null;
-    for (const watched of watchedShows) {
-      const corr = computeTrajectoryCorrelation(candidate, watched);
+    for (let wIdx = 0; wIdx < watchedShows.length; wIdx++) {
+      const watched = watchedShows[wIdx];
+      const corr = computeCorrelationFromMaps(candidate, watched, candidateMap, watchedMaps[wIdx]);
       if (corr !== null && corr > 0 && (bestCorr === null || corr > bestCorr)) {
         bestCorr = corr;
         bestTrajAnchor = watched;
@@ -287,8 +348,8 @@ export function rankRecommendations({
     }
 
     const scaleSim =
-      score7d > 0 && profile.avgLogScore > 0
-        ? 1 - Math.min(1, Math.abs(Math.log1p(score7d) - profile.avgLogScore) / Math.max(profile.avgLogScore, 1))
+      score7d > 0 && avgLogScore > 0
+        ? 1 - Math.min(1, Math.abs(Math.log1p(score7d) - avgLogScore) / Math.max(avgLogScore, 1))
         : 0;
     const trajectoryScore =
       bestCorr !== null
@@ -332,33 +393,26 @@ export function rankRecommendations({
       reasonType = 'breakout';
     }
 
-    const affinityAnchor =
-      watchedShows
-        .filter(
-          (w) =>
-            w.genre_group === candidate.genre_group ||
-            (candidate.network_group !== 'Other' && w.network_group === candidate.network_group),
-        )
-        .sort((a, b) => {
-          const scoreA =
-            (a.genre_group === candidate.genre_group ? 2 : 0) +
-            (candidate.network_group !== 'Other' && a.network_group === candidate.network_group ? 1 : 0);
-          const scoreB =
-            (b.genre_group === candidate.genre_group ? 2 : 0) +
-            (candidate.network_group !== 'Other' && b.network_group === candidate.network_group ? 1 : 0);
-          return scoreB - scoreA || a.title.localeCompare(b.title);
-        })[0] ?? null;
-
-    const cfAnchor = cfInfo?.anchorSeriesId
-      ? watchedShows.find((w) => w.id === cfInfo.anchorSeriesId) ?? null
-      : null;
-
-    const similarToSeries =
-      reasonType === 'collaborative'
-        ? cfAnchor
-        : reasonType === 'trajectory'
-          ? bestTrajAnchor
-          : affinityAnchor;
+    let similarToSeries: SeriesItem | null = null;
+    if (reasonType === 'collaborative') {
+      similarToSeries = cfInfo?.anchorSeriesId ? watchedById.get(cfInfo.anchorSeriesId) ?? null : null;
+    } else if (reasonType === 'trajectory') {
+      similarToSeries = bestTrajAnchor;
+    } else {
+      // Single O(W) scan for best affinity anchor (avoids filter + sort allocation per candidate)
+      let bestScore = 0;
+      const matchNet = candidate.network_group !== 'Other';
+      for (let wIdx = 0; wIdx < watchedShows.length; wIdx++) {
+        const w = watchedShows[wIdx];
+        const s =
+          (w.genre_group === candidate.genre_group ? 2 : 0) +
+          (matchNet && w.network_group === candidate.network_group ? 1 : 0);
+        if (s > 0 && (s > bestScore || (s === bestScore && similarToSeries && w.title.localeCompare(similarToSeries.title) < 0))) {
+          bestScore = s;
+          similarToSeries = w;
+        }
+      }
+    }
 
     const matchedGenre = genreShare > 0 ? candidate.genre_group : null;
     const matchedNetwork = networkShare > 0 ? candidate.network_group : null;
@@ -458,10 +512,13 @@ export function buildWatchedShowUpdates(
             : 'down';
 
     const events = show.events ?? [];
-    const latestEvent =
-      events.length > 0
-        ? [...events].sort((a, b) => b.event_date.localeCompare(a.event_date))[0]
-        : null;
+    let latestEvent: SeriesEvent | null = null;
+    for (let e = 0; e < events.length; e++) {
+      const ev = events[e];
+      if (!latestEvent || ev.event_date > latestEvent.event_date) {
+        latestEvent = ev;
+      }
+    }
 
     updates.push({
       series: show,

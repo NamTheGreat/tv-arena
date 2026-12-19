@@ -5,7 +5,7 @@ export function NotFoundView() {
   const navigate = useNavigate();
 
   return (
-    <main className="w-full max-w-lg mx-auto bg-white/90 backdrop-blur-xl rounded-[28px] sm:rounded-[32px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 text-center my-8">
+    <main className="w-full max-w-lg mx-auto bg-white rounded-[28px] sm:rounded-[32px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 text-center my-8">
       <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-[#FAEDE6] border border-[#F0D5C5] flex items-center justify-center text-3xl">
         📺
       </div>

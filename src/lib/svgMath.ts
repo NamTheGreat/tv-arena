@@ -70,19 +70,22 @@ export function sampleDailyValues(
   range: '7D' | '30D' | '90D' | 'All-Time'
 ): number[] {
   const days = range === '7D' ? 7 : range === '30D' ? 30 : range === '90D' ? 90 : Math.max(7, dailyValues.length);
-  const window = dailyValues.slice(-days);
-  if (window.length <= 7) {
-    return window;
+  const windowLen = Math.min(days, dailyValues.length);
+  const windowStart = dailyValues.length - windowLen;
+  if (windowLen <= 7) {
+    return dailyValues.slice(windowStart);
   }
-  // Divide into 7 buckets and compute average per bucket to preserve spikes across multi-week views
-  const bucketSize = window.length / 7;
-  const sampled: number[] = [];
+  // Divide into 7 buckets and compute average per bucket without intermediate slice allocations
+  const bucketSize = windowLen / 7;
+  const sampled = new Array<number>(7);
   for (let b = 0; b < 7; b++) {
     const start = Math.floor(b * bucketSize);
-    const end = Math.min(window.length, Math.floor((b + 1) * bucketSize));
-    const slice = window.slice(start, Math.max(start + 1, end));
-    const avg = Math.round(slice.reduce((acc, v) => acc + v, 0) / slice.length);
-    sampled.push(avg);
+    const end = Math.max(start + 1, Math.min(windowLen, Math.floor((b + 1) * bucketSize)));
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      sum += dailyValues[windowStart + i];
+    }
+    sampled[b] = Math.round(sum / (end - start));
   }
   return sampled;
 }

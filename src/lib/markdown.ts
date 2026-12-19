@@ -110,13 +110,23 @@ function pushText(nodes: InlineNode[], value: string) {
 /** Single-pass linear inline scanner that avoids backtracking regexes and HTML parsing. */
 export function parseInlines(input: string, depth = 0): InlineNode[] {
   const text = String(input ?? '');
+  const len = text.length;
   const nodes: InlineNode[] = [];
   let i = 0;
+  let plainStart = -1;
 
-  while (i < text.length) {
+  const flushPlain = (endIdx: number) => {
+    if (plainStart !== -1) {
+      pushText(nodes, text.slice(plainStart, endIdx));
+      plainStart = -1;
+    }
+  };
+
+  while (i < len) {
     const ch = text[i];
 
-    if (ch === '\\' && i + 1 < text.length) {
+    if (ch === '\\' && i + 1 < len) {
+      flushPlain(i);
       pushText(nodes, text[i + 1]);
       i += 2;
       continue;
@@ -125,16 +135,18 @@ export function parseInlines(input: string, depth = 0): InlineNode[] {
     if (ch === '`') {
       const end = text.indexOf('`', i + 1);
       if (end !== -1) {
+        flushPlain(i);
         nodes.push({ type: 'code', value: text.slice(i + 1, end) });
         i = end + 1;
         continue;
       }
     }
 
-    if (depth < 4 && (text.startsWith('**', i) || text.startsWith('__', i))) {
-      const marker = text.slice(i, i + 2);
+    if (depth < 4 && ((ch === '*' && text[i + 1] === '*') || (ch === '_' && text[i + 1] === '_'))) {
+      const marker = ch === '*' ? '**' : '__';
       const end = findUnescapedDelimiter(text, marker, i + 2);
       if (end > i + 2) {
+        flushPlain(i);
         nodes.push({ type: 'strong', children: parseInlines(text.slice(i + 2, end), depth + 1) });
         i = end + 2;
         continue;
@@ -144,6 +156,7 @@ export function parseInlines(input: string, depth = 0): InlineNode[] {
     if (depth < 4 && (ch === '*' || ch === '_') && text[i + 1] !== ch) {
       const end = findUnescapedDelimiter(text, ch, i + 1);
       if (end > i + 1) {
+        flushPlain(i);
         nodes.push({ type: 'em', children: parseInlines(text.slice(i + 1, end), depth + 1) });
         i = end + 1;
         continue;
@@ -155,6 +168,7 @@ export function parseInlines(input: string, depth = 0): InlineNode[] {
       if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
         const closeParen = parseLinkTargetEnd(text, closeBracket + 1);
         if (closeParen !== -1) {
+          flushPlain(i);
           const alt = text.slice(i + 2, closeBracket).trim();
           const rawSrc = text.slice(closeBracket + 2, closeParen).trim();
           const safeSrc = sanitizeImageSrc(rawSrc);
@@ -174,6 +188,7 @@ export function parseInlines(input: string, depth = 0): InlineNode[] {
       if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
         const closeParen = parseLinkTargetEnd(text, closeBracket + 1);
         if (closeParen !== -1) {
+          flushPlain(i);
           const labelText = text.slice(i + 1, closeBracket);
           const rawHref = text.slice(closeBracket + 2, closeParen);
           const safe = sanitizeHref(rawHref);
@@ -189,10 +204,11 @@ export function parseInlines(input: string, depth = 0): InlineNode[] {
       }
     }
 
-    pushText(nodes, ch);
+    if (plainStart === -1) plainStart = i;
     i += 1;
   }
 
+  flushPlain(len);
   return nodes;
 }
 

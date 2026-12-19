@@ -467,7 +467,9 @@ export function ForYouView({
         {watchedUpdates.length > 0 ? (
           <ul className="divide-y divide-stone-100">
             {watchedUpdates.map((item) => {
-              const rivalSlug = watchedUpdates.find((other) => other.series.slug !== item.series.slug)?.series.slug;
+              const firstSlug = watchedUpdates[0]?.series.slug;
+              const secondSlug = watchedUpdates[1]?.series.slug;
+              const rivalSlug = firstSlug && firstSlug !== item.series.slug ? firstSlug : secondSlug !== item.series.slug ? secondSlug : undefined;
               return (
                 <li
                   key={item.series.id}
