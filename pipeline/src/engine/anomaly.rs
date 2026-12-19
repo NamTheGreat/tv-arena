@@ -26,37 +26,39 @@ pub fn detect_signal_breakout(
     signal: &str,
     floor: i64,
 ) -> Option<BreakoutDetection> {
-    let valid: Vec<i64> = history
-        .iter()
-        .copied()
-        .filter(|value| *value >= 0)
-        .collect();
-    if valid.len() < MIN_HISTORY_DAYS {
-        return None;
-    }
-
-    let window = if valid.len() > WINDOW_DAYS {
-        &valid[valid.len() - WINDOW_DAYS..]
-    } else {
-        &valid
-    };
-
-    let n = window.len() as f64;
-    let sum: f64 = window.iter().map(|&x| x as f64).sum();
-    let mean = sum / n;
-    let median_value = median(window.iter().map(|value| *value as f64).collect());
-    let mad = median(
-        window
-            .iter()
-            .map(|value| (*value as f64 - median_value).abs())
-            .collect(),
-    );
-    // 1.4826 makes MAD comparable to standard deviation for normal data.
-    let robust_std = mad * 1.4826;
-
     if today_value < floor || today_value < 0 {
         return None;
     }
+
+    // Collect up to the last WINDOW_DAYS valid observations directly onto the stack (zero heap allocs).
+    let mut window = [0.0_f64; WINDOW_DAYS];
+    let mut len = 0_usize;
+    let mut sum = 0.0_f64;
+    for &value in history.iter().rev() {
+        if value >= 0 {
+            let v = value as f64;
+            window[len] = v;
+            sum += v;
+            len += 1;
+            if len == WINDOW_DAYS {
+                break;
+            }
+        }
+    }
+    if len < MIN_HISTORY_DAYS {
+        return None;
+    }
+
+    let n = len as f64;
+    let mean = sum / n;
+    let median_value = median_in_place(&mut window[..len]);
+    let mut abs_devs = [0.0_f64; WINDOW_DAYS];
+    for i in 0..len {
+        abs_devs[i] = (window[i] - median_value).abs();
+    }
+    let mad = median_in_place(&mut abs_devs[..len]);
+    // 1.4826 makes MAD comparable to standard deviation for normal data.
+    let robust_std = mad * 1.4826;
 
     let pct_over_baseline = if mean > 0.0 {
         ((today_value as f64 - mean) / mean) * 100.0
@@ -91,7 +93,7 @@ pub fn detect_signal_breakout(
 // Keep compatibility with the project's Rust 1.85 baseline, before
 // usize::is_multiple_of was stabilized.
 #[allow(clippy::manual_is_multiple_of)]
-fn median(mut values: Vec<f64>) -> f64 {
+fn median_in_place(values: &mut [f64]) -> f64 {
     values.sort_by(f64::total_cmp);
     let middle = values.len() / 2;
     if values.len() % 2 == 0 {

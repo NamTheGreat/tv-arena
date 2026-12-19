@@ -8,12 +8,13 @@ pub fn calculate_delta(current: i64, previous: i64) -> f64 {
 }
 
 pub fn is_tv_description(desc: &str, extract: &str, slug: &str) -> bool {
-    let desc_lower = desc.to_lowercase();
-    let extract_lower = extract.to_lowercase();
-
+    // Check suffix fast-path before allocating lowercased copies of desc and extract.
     if slug.ends_with("_(TV_series)") || slug.ends_with("_(American_TV_series)") {
         return true;
     }
+
+    let desc_lower = desc.to_lowercase();
+    let extract_lower = extract.to_lowercase();
 
     // Exclude novels, films, or albums unless television is explicitly stated
     let is_non_tv = (desc_lower.contains("novel")
