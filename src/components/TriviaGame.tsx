@@ -641,7 +641,7 @@ export function TriviaGame({
                 className={`px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
                   deckFilter === deck.id
                     ? 'border-arena-terracotta bg-arena-terracotta/10 text-arena-terracotta'
-                    : 'border-stone-200 hover:border-stone-300 text-stone-500'
+                    : 'border-stone-200 hover:border-stone-300 text-stone-600'
                 }`}
               >
                 {deck.label}
@@ -863,7 +863,7 @@ export function TriviaGame({
         /* GAMEPLAY SECTION */
         <>
           {/* Progress / Streak Header */}
-          <div className="flex items-center justify-center space-x-6 mb-5 sm:mb-7 text-xs font-medium tracking-[0.2em] uppercase text-stone-500">
+          <div className="flex items-center justify-center space-x-6 mb-5 sm:mb-7 text-xs font-medium tracking-[0.2em] uppercase text-stone-600">
             {gameMode === 'daily' ? (
               <>
                 <div className="flex items-center space-x-2">
@@ -905,7 +905,7 @@ export function TriviaGame({
             <article className="bg-[#F8FAF6] rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 md:p-8 border border-stone-200/70 shadow-soft-card flex flex-col justify-between transition-colors">
               <div>
                 <div className="flex items-center justify-between mb-3 sm:mb-4">
-                  <span className="text-[10px] tracking-[0.22em] uppercase font-bold text-stone-400">
+                  <span className="text-[10px] tracking-[0.22em] uppercase font-bold text-arena-muted">
                     Known
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-stone-100 text-stone-700">
@@ -915,13 +915,13 @@ export function TriviaGame({
                 <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-medium text-stone-900">
                   {knownShow?.title}
                 </h2>
-                <p className="text-xs text-stone-400 font-medium mt-1">{knownShow?.network}</p>
+                <p className="text-xs text-arena-muted font-medium mt-1">{knownShow?.network}</p>
               </div>
               <div className="mt-8 sm:mt-14 pt-4 border-t border-stone-100/80 font-tabular">
                 <div className="text-3xl sm:text-4xl md:text-[42px] font-serif font-medium text-stone-900">
                   {knownScore.toLocaleString()}
                 </div>
-                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-stone-400 font-medium mt-1">
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-arena-muted font-medium mt-1">
                   Engagement Index
                 </p>
               </div>
@@ -939,7 +939,7 @@ export function TriviaGame({
             >
               <div>
                 <div className="flex items-center justify-between mb-3 sm:mb-4">
-                  <span className="text-[10px] tracking-[0.22em] uppercase font-bold text-stone-400">
+                  <span className="text-[10px] tracking-[0.22em] uppercase font-bold text-arena-muted">
                     Challenger
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -964,7 +964,7 @@ export function TriviaGame({
                 <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-medium text-stone-900">
                   {challengerShow?.title}
                 </h2>
-                <p className="text-xs text-stone-400 font-medium mt-1">{challengerShow?.network}</p>
+                <p className="text-xs text-arena-muted font-medium mt-1">{challengerShow?.network}</p>
               </div>
 
               <div className="mt-8 sm:mt-14 pt-4 border-t border-stone-100/80 font-tabular">
@@ -973,7 +973,7 @@ export function TriviaGame({
                     <div className="text-3xl sm:text-4xl md:text-[42px] font-serif font-medium text-stone-900">
                       {displayedScore.toLocaleString()}
                     </div>
-                    <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-stone-400 font-medium mt-1">
+                    <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-arena-muted font-medium mt-1">
                       Engagement Index
                     </p>
                   </>

@@ -139,7 +139,7 @@ export const LeaderboardTable = React.memo(function LeaderboardTable({
             type="button"
             onClick={handleExportCsv}
             className="inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 text-[#786E63] px-3 py-1 sm:py-1.5 rounded-full font-medium border border-[#E9E2D5] transition-colors cursor-pointer outline-none focus:border-brand-terracotta text-[11px] sm:text-xs"
-            aria-label="Export leaderboard to CSV"
+            aria-label="Export CSV"
             title="Export filtered leaderboard as CSV"
           >
             <svg className="w-3.5 h-3.5 text-stone-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -218,7 +218,7 @@ export const LeaderboardTable = React.memo(function LeaderboardTable({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] sm:text-xs text-[#8A8175] font-medium mt-0.5">{show.network}</p>
+                    <p className="text-[11px] sm:text-xs text-[#756a61] font-medium mt-0.5">{show.network}</p>
                   </div>
                 </div>
 
@@ -253,7 +253,7 @@ export const LeaderboardTable = React.memo(function LeaderboardTable({
                         NEW
                       </div>
                     ) : isSteady ? (
-                      <div className="text-[10px] sm:text-xs font-medium text-[#A3998D] mt-0.5">
+                      <div className="text-[10px] sm:text-xs font-medium text-[#786E63] mt-0.5">
                         Steady
                       </div>
                     ) : (

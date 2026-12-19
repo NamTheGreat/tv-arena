@@ -106,7 +106,7 @@ function isDevelopersPath(pathname: string): boolean {
 
 function RouteLoadingFallback() {
   return (
-    <div className="w-full max-w-4xl mx-auto py-16 flex flex-col items-center justify-center animate-pulse">
+    <div className="w-full max-w-4xl mx-auto py-16 flex flex-col items-center justify-center">
       <div className="w-9 h-9 rounded-full border-2 border-arena-border border-t-arena-terracotta animate-spin mb-3" />
       <span className="text-[11px] uppercase tracking-widest font-semibold text-arena-muted">
         Loading Arena Stage...
@@ -481,6 +481,7 @@ export default function App() {
     if (!routeNeedsSeriesData || hasStartedDataLoadRef.current) return;
     hasStartedDataLoadRef.current = true;
     let active = true;
+    let completed = false;
     let liveResolved = false;
     let hasSnapshot = false;
 
@@ -507,6 +508,7 @@ export default function App() {
         if (active && !hasSnapshot) {
           setIsLoading(false);
         }
+        completed = active;
         return;
       }
 
@@ -541,6 +543,7 @@ export default function App() {
           setDbError(error.message);
         }
         setIsLoading(false);
+        completed = true;
         return;
       }
 
@@ -550,6 +553,7 @@ export default function App() {
       if (!data || data.length === 0) {
         setSeriesList([]);
         setIsLoading(false);
+        completed = true;
         return;
       }
 
@@ -659,11 +663,15 @@ export default function App() {
 
       setSeriesList(mapped);
       setIsLoading(false);
+      completed = true;
     }
 
     void loadData();
     return () => {
       active = false;
+      if (!completed) {
+        hasStartedDataLoadRef.current = false;
+      }
     };
   }, [routeNeedsSeriesData]);
 
@@ -747,7 +755,7 @@ export default function App() {
             Global TV Engagement Intelligence
           </p>
         </header>
-        <div className="inline-flex items-center gap-3 px-5 py-3 rounded-full bg-white/80 border border-arena-border shadow-sm text-arena-muted text-xs font-medium animate-pulse">
+        <div className="inline-flex items-center gap-3 px-5 py-3 rounded-full bg-white/80 border border-arena-border shadow-sm text-arena-muted text-xs font-medium">
           <div className="w-4 h-4 rounded-full border-2 border-arena-border border-t-arena-terracotta animate-spin" />
           <span>Synchronizing live television metrics...</span>
         </div>
@@ -825,7 +833,7 @@ export default function App() {
             <button
               key={item.tabKey}
               onClick={() => navigate(item.path)}
-              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full transition-colors duration-200 cursor-pointer whitespace-nowrap ${
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold tracking-wider uppercase rounded-full cursor-pointer whitespace-nowrap ${
                 activeTab === item.tabKey
                   ? 'text-white bg-arena-terracotta shadow-pill'
                   : 'text-arena-muted hover:text-arena-charcoal'

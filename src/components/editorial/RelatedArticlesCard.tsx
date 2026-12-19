@@ -8,8 +8,13 @@ let articlesManifestPromise: Promise<EditorialArticleMeta[] | null> | null = nul
 function loadArticlesManifest(): Promise<EditorialArticleMeta[] | null> {
   if (!articlesManifestPromise) {
     articlesManifestPromise = fetch('/articles.json')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload) => (payload && Array.isArray(payload.articles) ? (payload.articles as EditorialArticleMeta[]) : null))
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('manifest unavailable'))))
+      .then((payload) => {
+        if (!payload || !Array.isArray(payload.articles)) {
+          throw new Error('invalid manifest');
+        }
+        return payload.articles as EditorialArticleMeta[];
+      })
       .catch(() => {
         articlesManifestPromise = null;
         return null;

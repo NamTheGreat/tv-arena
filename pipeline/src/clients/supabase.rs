@@ -369,7 +369,11 @@ pub fn fetch_batch_signal_history(
     const MAX_ROWS_PER_CALL: usize = 1000;
     let window_start = chrono::NaiveDate::parse_from_str(current_date, "%Y-%m-%d")
         .ok()
-        .map(|d| (d - chrono::Duration::days(45)).format("%Y-%m-%d").to_string());
+        .map(|d| {
+            (d - chrono::Duration::days(45))
+                .format("%Y-%m-%d")
+                .to_string()
+        });
 
     for chunk in show_ids.chunks(CHUNK_SIZE) {
         let in_list = chunk

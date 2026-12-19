@@ -20,6 +20,19 @@ pub fn run_sync(config: &Config) -> Result<()> {
     Ok(())
 }
 
+fn strip_secondary_signals(value: &mut serde_json::Value) {
+    if let Some(obj) = value.as_object_mut() {
+        for key in [
+            "social_mentions",
+            "imdb_rating",
+            "imdb_votes",
+            "imdb_episode",
+        ] {
+            obj.remove(key);
+        }
+    }
+}
+
 pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
     config: &Config,
     client: &ureq::Agent,
@@ -254,16 +267,7 @@ pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
                 .iter()
                 .map(|item| {
                     let mut cloned = item.row.clone();
-                    if let Some(obj) = cloned.as_object_mut() {
-                        for key in [
-                            "social_mentions",
-                            "imdb_rating",
-                            "imdb_votes",
-                            "imdb_episode",
-                        ] {
-                            obj.remove(key);
-                        }
-                    }
+                    strip_secondary_signals(&mut cloned);
                     cloned
                 })
                 .collect();
@@ -271,9 +275,41 @@ pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
         }
 
         if let Err(e) = insert {
-            for item in &chunk {
+            if chunk.len() > 1 {
+                eprintln!(
+                    "⚠️  Batch insert of {} show(s) failed ({:#}); falling back to per-show writes",
+                    chunk.len(),
+                    e
+                );
+                for item in chunk {
+                    let mut single_insert =
+                        batch_record_daily_telemetry(client, config, vec![item.row.clone()]);
+                    if single_insert.is_err() && item.has_secondary {
+                        let mut stripped = item.row.clone();
+                        strip_secondary_signals(&mut stripped);
+                        single_insert =
+                            batch_record_daily_telemetry(client, config, vec![stripped]);
+                    }
+                    match single_insert {
+                        Ok(()) => persisted_rows.push(item),
+                        Err(row_err) => {
+                            let msg = format!(
+                                "Failed recording daily telemetry for '{}': {:#}",
+                                item.title, row_err
+                            );
+                            eprintln!("❌ {}", msg);
+                            if !error_log.is_empty() {
+                                error_log.push_str("; ");
+                            }
+                            error_log.push_str(&msg);
+                            fetch_failures += 1;
+                        }
+                    }
+                }
+            } else {
+                let item = &chunk[0];
                 let msg = format!(
-                    "Failed batch recording daily telemetry for '{}': {:#}",
+                    "Failed recording daily telemetry for '{}': {:#}",
                     item.title, e
                 );
                 eprintln!("❌ {}", msg);
@@ -290,7 +326,10 @@ pub fn run_sync_with_fetcher<F: TelemetryFetcher>(
     }
 
     // Batch-fetch 14-day signal history and run anomaly/breakout detection once for all updated shows.
-    let updated_ids: Vec<String> = persisted_rows.iter().map(|item| item.show_id.clone()).collect();
+    let updated_ids: Vec<String> = persisted_rows
+        .iter()
+        .map(|item| item.show_id.clone())
+        .collect();
     let history_map = fetch_batch_signal_history(client, config, &updated_ids, &recorded_date, 14);
     let mut detected_breakouts: Vec<(String, &str, crate::engine::anomaly::BreakoutDetection)> =
         Vec::new();
