@@ -24,10 +24,21 @@ export function readLeaderboardQuery(params: URLSearchParams): {
 
 export function orderTelemetryPages(pages: TelemetryScoreRow[][]): TelemetryScoreRow[] {
   const unique = new Map<string, TelemetryScoreRow>();
-  for (const row of pages.flat()) {
-    unique.set(`${row.series_id}:${row.recorded_date}`, row);
+  for (let p = 0; p < pages.length; p++) {
+    const page = pages[p];
+    for (let r = 0; r < page.length; r++) {
+      const row = page[r];
+      unique.set(`${row.series_id}:${row.recorded_date}`, row);
+    }
   }
-  return [...unique.values()].sort((a, b) =>
-    a.recorded_date.localeCompare(b.recorded_date) || a.series_id.localeCompare(b.series_id)
-  );
+  const rows = Array.from(unique.values());
+  return rows.sort((a, b) => {
+    if (a.recorded_date !== b.recorded_date) {
+      return a.recorded_date < b.recorded_date ? -1 : 1;
+    }
+    if (a.series_id !== b.series_id) {
+      return a.series_id < b.series_id ? -1 : 1;
+    }
+    return 0;
+  });
 }

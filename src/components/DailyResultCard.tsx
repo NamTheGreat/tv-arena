@@ -67,7 +67,7 @@ export function DailyResultCard({
   };
 
   return (
-    <section className="w-full max-w-xl mx-auto py-12 px-6 text-center bg-white/80 backdrop-blur rounded-[28px] border border-stone-200/80 shadow-soft-card my-6">
+    <section className="w-full max-w-xl mx-auto py-12 px-6 text-center bg-white rounded-[28px] border border-stone-200/80 shadow-soft-card my-6">
       <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 mx-auto flex items-center justify-center font-serif text-xl mb-4 border border-emerald-200/60">✓</div>
       <h2 className="font-serif text-2xl text-stone-900 font-semibold mb-2">Today's Challenge Complete</h2>
       <p className="text-sm text-stone-600 mb-2">Score: {result.score}/10</p>

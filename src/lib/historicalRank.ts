@@ -1,6 +1,8 @@
 import { ChartRange } from '../components/trajectoryChartTypes';
 import { SvgPoint } from './svgMath';
 
+const titleCollator = new Intl.Collator();
+
 export interface RankableSeries {
   id: string;
   title: string;
@@ -19,56 +21,46 @@ export interface RankableSeries {
 export function deriveHistoricalRanks<T extends RankableSeries>(
   shows: T[]
 ): Map<string, number[]> {
-  const ranksByShowId = new Map<string, number[]>();
-  for (const show of shows) {
-    ranksByShowId.set(show.id, []);
-  }
-
-  // Group show observations by recorded_date
-  // date -> array of { id, title, score, indexInShow }
+  // Pre-allocate result arrays and group show observations by recorded_date.
+  const resultMap = new Map<string, number[]>();
   const dateBuckets = new Map<
     string,
-    Array<{ id: string; title: string; score: number; index: number }>
+    Array<{ title: string; score: number; index: number; target: number[] }>
   >();
 
-  for (const show of shows) {
+  for (let s = 0; s < shows.length; s++) {
+    const show = shows[s];
     const dates = show.daily_dates || [];
     const series = show.daily_series || [];
     const len = Math.min(dates.length, series.length);
+    const target = new Array<number>(len).fill(0);
+    resultMap.set(show.id, target);
 
     for (let i = 0; i < len; i++) {
       const date = dates[i];
       const score = Number(series[i] ?? 0);
-      const list = dateBuckets.get(date) || [];
-      list.push({ id: show.id, title: show.title, score, index: i });
-      dateBuckets.set(date, list);
+      let list = dateBuckets.get(date);
+      if (!list) {
+        list = [];
+        dateBuckets.set(date, list);
+      }
+      list.push({ title: show.title, score, index: i, target });
     }
   }
 
-  // Pre-allocate arrays matching the show's date length
-  const resultMap = new Map<string, number[]>();
-  for (const show of shows) {
-    const len = Math.min((show.daily_dates || []).length, (show.daily_series || []).length);
-    resultMap.set(show.id, new Array(len).fill(0));
-  }
-
   // Sort each date bucket deterministically: score DESC, title ASC
-  for (const [, entries] of dateBuckets.entries()) {
+  for (const entries of dateBuckets.values()) {
     entries.sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
       }
-      return a.title.localeCompare(b.title);
+      return titleCollator.compare(a.title, b.title);
     });
 
-    // Assign rank starting at 1
-    entries.forEach((entry, rankIdx) => {
-      const rank = rankIdx + 1;
-      const showRanks = resultMap.get(entry.id);
-      if (showRanks && entry.index < showRanks.length) {
-        showRanks[entry.index] = rank;
-      }
-    });
+    for (let rankIdx = 0; rankIdx < entries.length; rankIdx++) {
+      const entry = entries[rankIdx];
+      entry.target[entry.index] = rankIdx + 1;
+    }
   }
 
   return resultMap;
@@ -91,21 +83,25 @@ export function sampleDailyRanks(
       ? 90
       : Math.max(7, dailyRanks.length);
 
-  const window = dailyRanks.slice(-days);
-  if (window.length <= 7) {
-    return window;
+  const windowLen = Math.min(days, dailyRanks.length);
+  const windowStart = dailyRanks.length - windowLen;
+  if (windowLen <= 7) {
+    return dailyRanks.slice(windowStart);
   }
 
-  const bucketSize = window.length / 7;
-  const sampled: number[] = [];
+  const bucketSize = windowLen / 7;
+  const sampled: number[] = new Array(7);
+  let outLen = 0;
   for (let b = 0; b < 7; b++) {
     const start = Math.floor(b * bucketSize);
-    const end = Math.min(window.length, Math.floor((b + 1) * bucketSize));
-    const slice = window.slice(start, Math.max(start + 1, end));
-    if (slice.length === 0) continue;
-    const avg = Math.round(slice.reduce((acc, v) => acc + v, 0) / slice.length);
-    sampled.push(avg);
+    const end = Math.max(start + 1, Math.min(windowLen, Math.floor((b + 1) * bucketSize)));
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      sum += dailyRanks[windowStart + i];
+    }
+    sampled[outLen++] = Math.round(sum / (end - start));
   }
+  sampled.length = outLen;
   return sampled;
 }
 

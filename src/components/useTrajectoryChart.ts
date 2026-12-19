@@ -106,11 +106,21 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
     };
   }, []);
 
-  // Map active shows and assign distinct colors from WORKBENCH_PALETTE
+  // Map active shows and assign distinct colors from WORKBENCH_PALETTE via O(N + S) Map lookup
+  const seriesBySlug = useMemo(() => {
+    const map = new Map<string, SeriesItem>();
+    for (let i = 0; i < seriesList.length; i++) {
+      map.set(seriesList[i].slug, seriesList[i]);
+    }
+    return map;
+  }, [seriesList]);
+
+  const selectedSlugSet = useMemo(() => new Set(selectedSlugs), [selectedSlugs]);
+
   const activeShows = useMemo(() => {
     const list: Array<SeriesItem & { assignedColor: string; slotIndex: number }> = [];
-    selectedSlugs.forEach((slug, idx) => {
-      const show = seriesList.find((s) => s.slug === slug);
+    for (let idx = 0; idx < selectedSlugs.length; idx++) {
+      const show = seriesBySlug.get(selectedSlugs[idx]);
       if (show) {
         list.push({
           ...show,
@@ -118,9 +128,15 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
           slotIndex: idx,
         });
       }
-    });
+    }
     return list;
-  }, [selectedSlugs, seriesList]);
+  }, [selectedSlugs, seriesBySlug]);
+
+  // Share a single scan of reference dates between X-axis labels and event window boundaries
+  const rawDates = useMemo(() => {
+    const referenceShow = seriesList.find((s) => s.daily_dates && s.daily_dates.length > 0);
+    return referenceShow?.daily_dates || [];
+  }, [seriesList]);
 
   // Dynamic X-Axis labels responding to chosen time range with real calendar dates
   const xAxisLabels = useMemo(() => {
@@ -134,9 +150,6 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
       const d = new Date(dateStrOrObj);
       return `${d.getMonth() + 1}/${d.getDate()}`;
     };
-
-    const referenceShow = seriesList.find((s) => s.daily_dates && s.daily_dates.length > 0);
-    const rawDates = referenceShow?.daily_dates || [];
 
     const days =
       chartRange === '7D'
@@ -184,7 +197,7 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
       labels.push(formatShortDate(d));
     }
     return labels;
-  }, [seriesList, chartRange]);
+  }, [rawDates, chartRange]);
 
   // Dynamic Chart Scale & Y-Axis Ticks computed from activeShows
   const { maxChartScale, chartYTicks } = useMemo(() => {
@@ -220,10 +233,15 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
     return { maxChartScale: niceMax, chartYTicks: ticks };
   }, [activeShows, chartRange, chartMetric]);
 
-  const breakoutShow = useMemo(
-    () => seriesList.find((s) => s.is_breakout) || seriesList.slice().sort((a, b) => (b.delta_pct ?? 0) - (a.delta_pct ?? 0))[0],
-    [seriesList]
-  );
+  const breakoutShow = useMemo(() => {
+    let best: SeriesItem | undefined;
+    for (let i = 0; i < seriesList.length; i++) {
+      const s = seriesList[i];
+      if (s.is_breakout) return s;
+      if (!best || (s.delta_pct ?? 0) > (best.delta_pct ?? 0)) best = s;
+    }
+    return best;
+  }, [seriesList]);
 
   // Active Plotted Shows sorted by cumulative volume
   const sortedCumulativeShows = useMemo(() => {
@@ -243,8 +261,6 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
 
   // Date range calculation for milestone event alignment
   const { chartStartDate, chartEndDate } = useMemo(() => {
-    const referenceShow = seriesList.find((s) => s.daily_dates && s.daily_dates.length > 0);
-    const rawDates = referenceShow?.daily_dates || [];
     const days =
       chartRange === '7D'
         ? 7
@@ -269,7 +285,7 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
       chartStartDate: start.toISOString().split('T')[0],
       chartEndDate: now.toISOString().split('T')[0],
     };
-  }, [seriesList, chartRange]);
+  }, [rawDates, chartRange]);
 
   // Milestone Event Annotations for active shows
   const activeEvents = useMemo(() => {
@@ -375,38 +391,49 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
     }
   };
 
-  // Autocomplete search candidate list (unplotted shows sorted first, full catalog searchable)
+  // Autocomplete search candidate list (computed only when picker popover is open)
   const filteredPickerShows = useMemo(() => {
+    if (!pickerOpen) return [];
     const q = pickerQuery.toLowerCase().trim();
-    const filtered = seriesList.filter((s) => {
-      const matchesQuery =
-        !q ||
-        s.title.toLowerCase().includes(q) ||
-        s.network.toLowerCase().includes(q) ||
-        s.genre_group.toLowerCase().includes(q);
-      const matchesNet =
-        pickerNetwork === 'ALL' ||
-        s.network.toLowerCase().includes(pickerNetwork.toLowerCase());
-      return matchesQuery && matchesNet;
-    });
+    const netFilter = pickerNetwork === 'ALL' ? '' : pickerNetwork.toLowerCase();
+    const filtered: SeriesItem[] = [];
+    for (let i = 0; i < seriesList.length; i++) {
+      const s = seriesList[i];
+      if (
+        q &&
+        !s.title.toLowerCase().includes(q) &&
+        !s.network.toLowerCase().includes(q) &&
+        !s.genre_group.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      if (netFilter && !s.network.toLowerCase().includes(netFilter)) continue;
+      filtered.push(s);
+    }
 
     // Unplotted shows sorted by buzz_score descending first, then plotted shows
     return filtered.sort((a, b) => {
-      const aPlotted = selectedSlugs.includes(a.slug);
-      const bPlotted = selectedSlugs.includes(b.slug);
+      const aPlotted = selectedSlugSet.has(a.slug);
+      const bPlotted = selectedSlugSet.has(b.slug);
       if (aPlotted !== bPlotted) {
         return aPlotted ? 1 : -1;
       }
       return (b.buzz_score || 0) - (a.buzz_score || 0);
     });
-  }, [seriesList, pickerQuery, pickerNetwork, selectedSlugs]);
+  }, [pickerOpen, seriesList, pickerQuery, pickerNetwork, selectedSlugSet]);
 
   const pickerUnplottedCount = useMemo(() => {
-    return filteredPickerShows.filter((s) => !selectedSlugs.includes(s.slug)).length;
-  }, [filteredPickerShows, selectedSlugs]);
+    if (!pickerOpen) return 0;
+    let count = 0;
+    for (let i = 0; i < filteredPickerShows.length; i++) {
+      if (!selectedSlugSet.has(filteredPickerShows[i].slug)) count++;
+    }
+    return count;
+  }, [pickerOpen, filteredPickerShows, selectedSlugSet]);
 
-  // Catalog drawer candidate list
+  // Catalog drawer candidate list (computed only when drawer is open)
   const filteredCatalogShows = useMemo(() => {
+    if (!catalogDrawerOpen) return [];
     const q = catalogQuery.toLowerCase().trim();
     if (!q) return seriesList;
     return seriesList.filter(
@@ -415,7 +442,7 @@ export function useTrajectoryChart({ seriesList, chartRange, focusedSlug, initia
         s.network.toLowerCase().includes(q) ||
         s.genre_group.toLowerCase().includes(q)
     );
-  }, [seriesList, catalogQuery]);
+  }, [catalogDrawerOpen, seriesList, catalogQuery]);
 
   return {
     selectedSlugs, setSelectedSlugs, isolatedSlug, hoveredSlug, setHoveredSlug,

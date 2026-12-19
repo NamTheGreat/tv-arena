@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { SeriesItem } from '../lib/supabase';
 import { calculateEventX, sampleDailyValues, buildMobileChartGeometry } from '../lib/svgMath';
@@ -43,9 +43,53 @@ export function ShowDetailView({
     }
   }, [show]);
 
-  if (!show) {
+  const derived = useMemo(() => {
+    if (!show) return null;
+    const similarShows = findSimilarShows(show, seriesList);
+    const rival = similarShows[0] || seriesList.find((s) => s.slug !== show.slug) || show;
+    const history = (show.daily_series || []).slice(-90);
+    const historyDates = (show.daily_dates || []).slice(-90);
+    const historyRanks = (show.daily_ranks || []).slice(-90);
+
+    const sampledScores = sampleDailyValues(history, '90D');
+    const maxSampled = Math.max(...sampledScores, 1);
+    const scoreGeometry = buildMobileChartGeometry(sampledScores, maxSampled);
+
+    const sampledRanks = sampleDailyRanks(historyRanks, '90D');
+    const maxRankObserved = Math.max(...sampledRanks.filter((r) => r > 0), 1);
+    const maxRankScale = Math.max(5, Math.ceil(maxRankObserved / 5) * 5);
+    const rankGeometry = buildMobileRankChartGeometry(sampledRanks, maxRankScale);
+
+    let peakRank: number | null = null;
+    for (let i = 0; i < historyRanks.length; i++) {
+      const r = historyRanks[i];
+      if (r > 0 && (peakRank === null || r < peakRank)) peakRank = r;
+    }
+
+    const chartStartDate = historyDates[0];
+    const chartEndDate = historyDates[historyDates.length - 1];
+    const eventMarkers = (show.events || []).flatMap((event) => {
+      if (!chartStartDate || !chartEndDate) return [];
+      const x = calculateEventX(event.event_date, chartStartDate, chartEndDate, true);
+      return x === null ? [] : [{ ...event, x }];
+    });
+    const freshness = getSignalFreshness(show, referenceDate);
+
+    return {
+      similarShows,
+      rival,
+      scoreGeometry,
+      rankGeometry,
+      peakRank,
+      eventMarkers,
+      freshness,
+      hasHistory: history.length > 0,
+    };
+  }, [show, seriesList, referenceDate]);
+
+  if (!show || !derived) {
     return (
-      <main className="w-full max-w-lg mx-auto bg-white/90 backdrop-blur-xl rounded-[28px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 text-center my-8">
+      <main className="w-full max-w-lg mx-auto bg-white rounded-[28px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 text-center my-8">
         <h2 className="font-serif text-2xl font-medium text-arena-charcoal mb-2">Show Not Found</h2>
         <p className="text-xs sm:text-sm text-arena-muted mb-6">
           No television series matched the slug <code className="bg-stone-100 px-1 py-0.5 rounded text-stone-700">{slug}</code>.
@@ -61,41 +105,16 @@ export function ShowDetailView({
     );
   }
 
-  const similarShows = findSimilarShows(show, seriesList);
-  const rival = similarShows[0] || seriesList.find((s) => s.slug !== show.slug) || show;
-  const history = (show.daily_series || []).slice(-90);
-  const historyDates = (show.daily_dates || []).slice(-90);
-  const historyRanks = (show.daily_ranks || []).slice(-90);
-
-  const sampledScores = sampleDailyValues(history, '90D');
-  const maxSampled = Math.max(...sampledScores, 1);
-  const scoreGeometry = buildMobileChartGeometry(sampledScores, maxSampled);
-
-  const sampledRanks = sampleDailyRanks(historyRanks, '90D');
-  const maxRankObserved = Math.max(...sampledRanks.filter((r) => r > 0), 1);
-  const maxRankScale = Math.max(5, Math.ceil(maxRankObserved / 5) * 5);
-  const rankGeometry = buildMobileRankChartGeometry(sampledRanks, maxRankScale);
-
+  const { similarShows, rival, scoreGeometry, rankGeometry, peakRank, eventMarkers, freshness, hasHistory } = derived;
   const { pathD, points } = chartMetric === 'rank' ? rankGeometry : scoreGeometry;
-  const validHistoryRanks = historyRanks.filter((r) => r > 0);
-  const peakRank = validHistoryRanks.length > 0 ? Math.min(...validHistoryRanks) : null;
-  const chartStartDate = historyDates[0];
-  const chartEndDate = historyDates[historyDates.length - 1];
-  const eventMarkers = (show.events || []).flatMap((event) => {
-    if (!chartStartDate || !chartEndDate) return [];
-    const x = calculateEventX(event.event_date, chartStartDate, chartEndDate, true);
-    return x === null ? [] : [{ ...event, x }];
-  });
   const contributions = show.signal_contributions;
-  const freshness = getSignalFreshness(show, referenceDate);
-  const hasHistory = history.length > 0;
   const isNew = show.delta_pct === null || show.delta_pct === undefined;
   const isSteady = !isNew && Math.abs(show.delta_pct as number) < 0.5;
   const isUp = !isNew && (show.delta_pct as number) > 0;
   const score = show.buzz_score ?? 0;
 
   return (
-    <main className="w-full max-w-2xl mx-auto bg-white/95 backdrop-blur-xl rounded-[28px] sm:rounded-[32px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 my-4 text-left">
+    <main className="w-full max-w-2xl mx-auto bg-white rounded-[28px] sm:rounded-[32px] p-6 sm:p-10 shadow-card border border-[#EFEAE2]/90 my-4 text-left">
       {/* Top Breadcrumb */}
       <div className="flex items-center justify-between pb-4 border-b border-stone-100 mb-6">
         <button

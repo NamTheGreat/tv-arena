@@ -7,7 +7,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        serif: ['Newsreader', '"Cormorant Garamond"', 'Georgia', 'serif'],
+        serif: ['Newsreader', 'Georgia', 'serif'],
         sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
       },
       colors: {
@@ -24,7 +24,7 @@ export default {
           sageLight: '#ebf3ee',
           ink: '#2b2320',
           charcoal: '#211E1C',
-          muted: '#7a6e65',
+          muted: '#756a61',
           'muted-light': '#F0EBE1',
           faint: '#a89d94',
         },

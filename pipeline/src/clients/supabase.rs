@@ -344,6 +344,147 @@ pub fn fetch_series_signal_history(
     }
 }
 
+/// Fetches recent signal history for multiple shows in batched PostgREST calls instead of N+1 GETs.
+pub fn fetch_batch_signal_history(
+    client: &ureq::Agent,
+    config: &Config,
+    show_ids: &[String],
+    current_date: &str,
+    limit: usize,
+) -> std::collections::HashMap<String, SignalHistory> {
+    let mut map = std::collections::HashMap::with_capacity(show_ids.len());
+    if show_ids.is_empty() {
+        return map;
+    }
+    if show_ids.len() == 1 {
+        let id = &show_ids[0];
+        map.insert(
+            id.clone(),
+            fetch_series_signal_history(client, config, id, current_date, limit),
+        );
+        return map;
+    }
+
+    const CHUNK_SIZE: usize = 20;
+    const MAX_ROWS_PER_CALL: usize = 1000;
+    let window_start = chrono::NaiveDate::parse_from_str(current_date, "%Y-%m-%d")
+        .ok()
+        .map(|d| {
+            (d - chrono::Duration::days(45))
+                .format("%Y-%m-%d")
+                .to_string()
+        });
+
+    for chunk in show_ids.chunks(CHUNK_SIZE) {
+        let in_list = chunk
+            .iter()
+            .map(|id| urlencoding::encode(id).into_owned())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut url = format!(
+            "{}/rest/v1/series_daily_telemetry?select=series_id,recorded_date,wiki_views,reddit_comments&series_id=in.({})&recorded_date=lt.{}&order=recorded_date.desc&limit={}",
+            config.supabase_url, in_list, current_date, MAX_ROWS_PER_CALL
+        );
+        if let Some(ref start) = window_start {
+            url.push_str(&format!("&recorded_date=gte.{}", start));
+        }
+
+        let res = client
+            .get(&url)
+            .set("apikey", &config.supabase_key)
+            .set("Authorization", &format!("Bearer {}", config.supabase_key))
+            .call();
+
+        let Ok(r) = res else { continue };
+        let rows: Vec<serde_json::Value> = r.into_json().unwrap_or_default();
+        let truncated = rows.len() >= MAX_ROWS_PER_CALL;
+
+        // Collect rows in descending order, keeping up to `limit` non-null entries per series.
+        for row in rows {
+            let Some(sid) = row.get("series_id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let entry = map.entry(sid.to_string()).or_insert_with(|| SignalHistory {
+                wiki_views: Vec::with_capacity(limit),
+                reddit_comments: Vec::with_capacity(limit),
+            });
+            if entry.wiki_views.len() < limit {
+                if let Some(w) = row.get("wiki_views").and_then(|v| v.as_i64()) {
+                    entry.wiki_views.push(w);
+                }
+            }
+            if entry.reddit_comments.len() < limit {
+                if let Some(c) = row.get("reddit_comments").and_then(|v| v.as_i64()) {
+                    entry.reddit_comments.push(c);
+                }
+            }
+        }
+
+        // Reverse each series in this chunk back into chronological ascending order.
+        for id in chunk {
+            if let Some(entry) = map.get_mut(id) {
+                entry.wiki_views.reverse();
+                entry.reddit_comments.reverse();
+            }
+            if truncated {
+                let needs_fallback = map
+                    .get(id)
+                    .map(|e| e.wiki_views.len() < limit)
+                    .unwrap_or(true);
+                if needs_fallback {
+                    map.insert(
+                        id.clone(),
+                        fetch_series_signal_history(client, config, id, current_date, limit),
+                    );
+                }
+            }
+        }
+    }
+
+    map
+}
+
+pub fn batch_record_series_breakouts(
+    client: &ureq::Agent,
+    config: &Config,
+    breakouts: Vec<(String, &str, &crate::engine::anomaly::BreakoutDetection)>,
+) -> Result<()> {
+    if breakouts.is_empty() {
+        return Ok(());
+    }
+    let endpoint = format!(
+        "{}/rest/v1/series_breakouts?on_conflict=series_id,detected_date,signal",
+        config.supabase_url
+    );
+    for chunk in breakouts.chunks(100) {
+        let payload: Vec<serde_json::Value> = chunk
+            .iter()
+            .map(|(show_id, detected_date, breakout)| {
+                json!({
+                    "series_id": show_id,
+                    "detected_date": detected_date,
+                    "signal": breakout.signal,
+                    "value": breakout.value,
+                    "baseline_mean": breakout.baseline_mean,
+                    "baseline_std": breakout.baseline_std,
+                    "pct_over_baseline": breakout.pct_over_baseline,
+                    "reason": breakout.reason
+                })
+            })
+            .collect();
+
+        let res = client
+            .post(&endpoint)
+            .set("apikey", &config.supabase_key)
+            .set("Authorization", &format!("Bearer {}", config.supabase_key))
+            .set("Prefer", "resolution=merge-duplicates")
+            .send_json(serde_json::Value::Array(payload));
+
+        handle_postgrest_response(res, "Supabase series breakouts batch insert")?;
+    }
+    Ok(())
+}
+
 pub fn record_series_breakout(
     client: &ureq::Agent,
     config: &Config,

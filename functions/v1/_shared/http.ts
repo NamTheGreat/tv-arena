@@ -15,6 +15,11 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+const BASE_RESPONSE_HEADERS: Record<string, string> = {
+  ...BASE_SECURITY_HEADERS,
+  ...API_CORS_HEADERS,
+};
+
 export interface HandlerContext<TParams> {
   request: Request;
   env: ApiEnv;
@@ -34,13 +39,23 @@ export interface EndpointSpec<TParams> {
   edgeCacheTtlSeconds?: number;
 }
 
-export function buildHeaders(extra: HeadersInit = {}): Headers {
-  const headers = new Headers(BASE_SECURITY_HEADERS);
-  for (const [k, v] of Object.entries(API_CORS_HEADERS)) {
-    headers.set(k, v);
+export function buildHeaders(extra?: HeadersInit): Headers {
+  const headers = new Headers(BASE_RESPONSE_HEADERS);
+  if (extra) {
+    if (extra instanceof Headers) {
+      extra.forEach((value, key) => headers.set(key, value));
+    } else if (Array.isArray(extra)) {
+      for (let i = 0; i < extra.length; i++) {
+        headers.set(extra[i][0], extra[i][1]);
+      }
+    } else {
+      for (const key in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, key)) {
+          headers.set(key, extra[key]);
+        }
+      }
+    }
   }
-  const extraHeaders = new Headers(extra);
-  extraHeaders.forEach((value, key) => headers.set(key, value));
   return headers;
 }
 
@@ -197,14 +212,13 @@ export async function handlePublicApiRequest<TParams>(
     try {
       const cached = await cache.match(cacheRequest);
       if (cached) {
-        const bodyText = headOnly ? null : await cached.text();
         const headers = buildHeaders({
           ...rlHeaders,
           'Cache-Control': 'private, max-age=60',
           Vary: 'Authorization, X-API-Key',
           'X-Cache': 'HIT',
         });
-        return new Response(bodyText, { status: cached.status, headers });
+        return new Response(headOnly ? null : cached.body, { status: cached.status, headers });
       }
     } catch {
       // Cache lookup errors fall through to live query.

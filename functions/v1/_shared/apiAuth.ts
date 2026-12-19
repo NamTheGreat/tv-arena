@@ -2,6 +2,7 @@ import { DEFAULT_RATE_LIMIT_RPM } from '../../_shared/openapi';
 import { getSupabaseConfig, postgrestRpc, type ApiEnv } from './supabaseRest';
 
 const API_KEY_PATTERN = /^tva_live_[A-Za-z0-9_-]{24,64}$/;
+const textEncoder = new TextEncoder();
 
 export type ApiKeyVerification =
   | { status: 'valid'; keyId: string; rateLimitRpm: number }
@@ -29,7 +30,7 @@ export function isValidApiKeyFormat(rawKey: string): boolean {
 }
 
 export async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 

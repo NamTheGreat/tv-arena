@@ -3,24 +3,36 @@ import { Link } from 'react-router-dom';
 import type { SeriesItem } from '../../lib/supabase';
 import { articleMatchesShow, formatArticleDate, type EditorialArticleMeta } from '../../lib/articleUtils';
 
+let articlesManifestPromise: Promise<EditorialArticleMeta[] | null> | null = null;
+
+function loadArticlesManifest(): Promise<EditorialArticleMeta[] | null> {
+  if (!articlesManifestPromise) {
+    articlesManifestPromise = fetch('/articles.json')
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('manifest unavailable'))))
+      .then((payload) => {
+        if (!payload || !Array.isArray(payload.articles)) {
+          throw new Error('invalid manifest');
+        }
+        return payload.articles as EditorialArticleMeta[];
+      })
+      .catch(() => {
+        articlesManifestPromise = null;
+        return null;
+      });
+  }
+  return articlesManifestPromise;
+}
+
 /** Optional reverse-discovery card on ShowDetailView; hides quietly if manifest is unavailable. */
 export function RelatedArticlesCard({ show }: { show: Pick<SeriesItem, 'id' | 'slug' | 'title'> }) {
   const [articles, setArticles] = useState<EditorialArticleMeta[]>([]);
 
   useEffect(() => {
     let active = true;
-    fetch('/articles.json')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload) => {
-        if (!active || !payload || !Array.isArray(payload.articles)) return;
-        const matched = (payload.articles as EditorialArticleMeta[]).filter((article) =>
-          articleMatchesShow(article, show)
-        );
-        setArticles(matched.slice(0, 3));
-      })
-      .catch(() => {
-        // Manifest optional during unit tests or unbuilt dev environments
-      });
+    loadArticlesManifest().then((allArticles) => {
+      if (!active || !allArticles) return;
+      setArticles(allArticles.filter((article) => articleMatchesShow(article, show)).slice(0, 3));
+    });
     return () => {
       active = false;
     };
